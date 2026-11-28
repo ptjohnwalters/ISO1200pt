@@ -23,5 +23,14 @@ target_include_directories(
 target_link_libraries(unit_tests PRIVATE GTest::gtest_main)
 
 enable_testing()
+add_executable(
+  hydraulic_tests
+  hydraulic_tests.cpp
+  ../examples/1200PT/src/fold_sequence.cpp
+  ../examples/1200PT/src/plant_control.cpp)
+target_include_directories(
+  hydraulic_tests PRIVATE host_stubs ../examples/1200PT/include)
+add_test(NAME hydraulic_tests COMMAND hydraulic_tests)
+add_test(NAME hydraulic_fault_test COMMAND hydraulic_tests --fault)
 include(GoogleTest)
 gtest_discover_tests(unit_tests)

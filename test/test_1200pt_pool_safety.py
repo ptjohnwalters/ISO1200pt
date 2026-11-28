@@ -55,11 +55,11 @@ class PoolSafetyTests(unittest.TestCase):
                 re.DOTALL,
             )
             self.assertIsNotNone(match)
-            action_body = match.group(1)
-            self.assertLess(
-                action_body.index("fold_sequence_all_off();"),
-                action_body.index("apply_solenoid_states("),
-            )
+            self.assertIn("return press_action(", match.group(1))
+        replacement = FOLD_CPP.split("static esp_err_t replace_selection_locked", 1)[1].split(
+            "\nui::ActionSelection fold_sequence_selection()", 1
+        )[0]
+        self.assertLess(replacement.index("write_selection_locked()"), replacement.index("apply_solenoid_states("))
 
     def test_fan_vac_faults_and_power_states_cannot_gate_hydraulics(self):
         self.assertIn(
@@ -86,8 +86,7 @@ class PoolSafetyTests(unittest.TestCase):
         for direction in ("unfold", "fold"):
             body = MAIN_CPP.split(f"void handle_{direction}_action_button(uint8_t actionIndex)\n{{\n", 1)[1].split("\n}\n", 1)[0]
             blocked_return = body.index("return;", body.index("if (hydraulic_actuation_inhibited())"))
-            for action in ("is_action_group_active(", "is_action_lit(", "fold_sequence_", "press_action_visual("):
-                self.assertGreater(body.index(action), blocked_return, action)
+            self.assertGreater(body.index(f"fold_sequence_activate_{direction}_action("), blocked_return)
         self.assertIn(
             "hydraulicActuationInhibited.exchange(!hydraulicControlAvailable)",
             MAIN_CPP,
@@ -95,10 +94,11 @@ class PoolSafetyTests(unittest.TestCase):
         self.assertIn(
             "if (!hydraulicControlAvailable && !wasActuationInhibited)\n"
             "        {\n"
-            "            fold_sequence_cancel();",
+            "            clear_hydraulics_for_safety();",
             MAIN_CPP,
         )
-        self.assertIn("fold_sequence_all_off();", FOLD_CPP)
+        safety_clear = MAIN_CPP.split("static void clear_hydraulics_for_safety()", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("fold_sequence_safety_clear();", safety_clear)
 
     def test_periodic_control_does_not_run_on_timer_service_task(self):
         self.assertNotIn("xTimerCreate", MAIN_CPP)
@@ -213,22 +213,40 @@ class PoolSafetyTests(unittest.TestCase):
         display = MAIN_CPP.split("void update_display_values()", 1)[1].split("// ─── BUTTON VISUALS", 1)[0]
         for forbidden in ("send_change_background_colour", "send_change_attribute", "apply_button_style", "FoldAction", "UnfoldAction"):
             self.assertNotIn(forbidden, display)
+        self.assertIn("fold_sequence_selection().styles(group, styles);", MAIN_CPP)
+        self.assertIn("apply_action_changes(before, fold_sequence_selection());", MAIN_CPP)
         loop = MAIN_CPP.split("// ── MAIN LOOP", 1)[1]
-        self.assertEqual(loop.count("reset_action_buttons();"), 1)  # hydraulic inhibit only
-        self.assertIn("actionSelection.styles(group, styles);", MAIN_CPP)
-        press = MAIN_CPP.split("static void press_action_visual", 1)[1].split("static bool is_action_lit", 1)[0]
-        self.assertIn("sync_action_buttons(group);", press)
-        self.assertNotIn("fold_sequence_", press)
+        self.assertIn("clear_hydraulics_for_safety();", loop)
+        self.assertIn("sync_all_buttons();", loop)
 
-    def test_hydraulic_call_order_in_action_handlers_is_unchanged(self):
+    def test_action_handlers_sync_visuals_from_applied_selection(self):
         for direction in ("unfold", "fold"):
             Direction = direction.capitalize()
             body = MAIN_CPP.split(f"void handle_{direction}_action_button(uint8_t actionIndex)\n{{\n", 1)[1].split("\n}\n", 1)[0]
             self.assertLess(
                 body.index(f"fold_sequence_activate_{direction}_action(actionIndex)"),
-                body.index(f"press_action_visual(ui::ActionGroup::{Direction}, actionIndex);",
+                body.index(f"sync_action_buttons(ui::ActionGroup::{Direction});",
                            body.index(f"fold_sequence_activate_{direction}_action")),
             )
+
+    def test_tab_and_mask_changes_release_through_the_shared_model(self):
+        for name, screen in (("Run", "RUN"), ("Unfold", "UNFOLD"), ("Fold", "FOLD"), ("Cal", "CAL")):
+            for prefix in ("SoftKey_", "Button_Tab", "DataMask_"):
+                self.assertRegex(
+                    MAIN_CPP,
+                    rf"case {prefix}{name}:\s*release_for_page_change\(ActiveScreen::{screen}\);",
+                )
+        release = MAIN_CPP.split("static void release_for_page_change", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("fold_sequence_cancel();", release)
+        self.assertIn("apply_action_changes(before, fold_sequence_selection());", release)
+
+    def test_observed_vt_loss_closes_the_gate_and_reconnect_resyncs_visuals(self):
+        loop = MAIN_CPP.split("// ── MAIN LOOP", 1)[1]
+        self.assertIn("virtualTerminalClient->get_is_connected()", loop)
+        self.assertIn("set_hydraulic_vt_connection(false);", loop)
+        self.assertIn("set_hydraulic_vt_connection(true);", loop)
+        self.assertIn("sync_all_buttons();", loop)
+        self.assertIn("fold_sequence_set_vt_connected(connected);", MAIN_CPP)
 
 
 if __name__ == "__main__":
