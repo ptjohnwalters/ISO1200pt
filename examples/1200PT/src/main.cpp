@@ -24,7 +24,6 @@
 #include "ui_state.h"
 #include "lockout_feedback.h"
 #include "fold_sequence.h"
-#include "plant_control.h"
 #include "fan_vac_control.h"
 #include "mcp23017_output.h"
 
@@ -67,6 +66,7 @@ enum class ActiveScreen
     CAL
 };
 static ActiveScreen currentScreen = ActiveScreen::RUN;
+static std::recursive_mutex hydraulicUiMutex;
 static std::atomic<bool> hydraulicActuationInhibited{true};
 static bool hardwareStartupReportPrinted = false;
 
@@ -98,10 +98,8 @@ static void log_hardware_startup_report(bool canStarted)
 }
 
 // ─── UI STATE ────────────────────────────────────────────────────────────────────────
-// VT-only state: which on-screen buttons are lit. The marker model is UI only
-// (there is no marker output module); see ui_state.h.
+// The marker model is UI only; hydraulic selection lives in fold_sequence.
 static ui::MarkerModel markerModel;
-static ui::ActionSelection actionSelection;
 static ui::LockoutFeedback lockoutFeedback;
 static std::mutex uiMutex;
 
@@ -120,7 +118,6 @@ static int64_t calStatusClearAtUs = 0;
 void update_display_values();
 void handle_softkey_event(const isobus::VirtualTerminalClient::VTKeyEvent &event);
 void handle_button_event(const isobus::VirtualTerminalClient::VTKeyEvent &event);
-void reset_action_buttons();
 bool bulk_fill_headland_enabled();
 void handle_unfold_action_button(uint8_t actionIndex);
 void handle_fold_action_button(uint8_t actionIndex);
@@ -401,6 +398,7 @@ static void apply_button_style(const ButtonVisual &visual, ui::ButtonStyle style
 // Sends only the action buttons whose style differs between two selections.
 static void apply_action_changes(const ui::ActionSelection &before, const ui::ActionSelection &after)
 {
+    std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
     for (uint8_t index = 1; index <= ui::ACTION_COUNT; index++)
     {
         for (ui::ActionGroup group : { ui::ActionGroup::Unfold, ui::ActionGroup::Fold })
@@ -415,11 +413,9 @@ static void apply_action_changes(const ui::ActionSelection &before, const ui::Ac
 
 static void sync_action_buttons(ui::ActionGroup group)
 {
+    std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
     ui::ButtonStyle styles[ui::ACTION_COUNT];
-    {
-        std::lock_guard<std::mutex> lock(uiMutex);
-        actionSelection.styles(group, styles);
-    }
+    fold_sequence_selection().styles(group, styles);
     for (uint8_t index = 1; index <= ui::ACTION_COUNT; index++)
     {
         apply_button_style(action_visual(group, index), styles[index - 1]);
@@ -496,6 +492,35 @@ static void sync_all_buttons()
     sync_headland_button();
 }
 
+static void release_for_page_change(ActiveScreen screen)
+{
+    std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
+    if (screen == currentScreen) return;
+    const auto before = fold_sequence_selection();
+    const esp_err_t result = fold_sequence_cancel();
+    if (ESP_OK != result) ESP_LOGE("ISO1200PT", "Failed to release hydraulic outputs: %s", esp_err_to_name(result));
+    apply_action_changes(before, fold_sequence_selection());
+    currentScreen = screen;
+}
+
+static void clear_hydraulics_for_safety()
+{
+    std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
+    const auto before = fold_sequence_selection();
+    const esp_err_t result = fold_sequence_safety_clear();
+    if (ESP_OK != result) ESP_LOGE("ISO1200PT", "Failed to clear hydraulic outputs: %s", esp_err_to_name(result));
+    apply_action_changes(before, fold_sequence_selection());
+}
+
+static void set_hydraulic_vt_connection(bool connected)
+{
+    std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
+    const auto before = fold_sequence_selection();
+    const esp_err_t result = fold_sequence_set_vt_connected(connected);
+    if (ESP_OK != result) ESP_LOGE("ISO1200PT", "Failed to clear outputs after VT loss: %s", esp_err_to_name(result));
+    apply_action_changes(before, fold_sequence_selection());
+}
+
 // The VT told us which mask is now active (for example after an alarm mask or a
 // working set switch): re-assert the button visuals of that screen.
 void handle_active_mask_event(const isobus::VirtualTerminalClient::VTChangeActiveMaskEvent &event)
@@ -503,56 +528,24 @@ void handle_active_mask_event(const isobus::VirtualTerminalClient::VTChangeActiv
     switch (event.maskObjectID)
     {
         case DataMask_Run:
+            release_for_page_change(ActiveScreen::RUN);
             sync_screen_buttons(ActiveScreen::RUN);
             break;
         case DataMask_Unfold:
+            release_for_page_change(ActiveScreen::UNFOLD);
             sync_screen_buttons(ActiveScreen::UNFOLD);
             break;
         case DataMask_Fold:
+            release_for_page_change(ActiveScreen::FOLD);
             sync_screen_buttons(ActiveScreen::FOLD);
             break;
         case DataMask_Cal:
+            release_for_page_change(ActiveScreen::CAL);
             sync_screen_buttons(ActiveScreen::CAL);
             break;
         default:
             break;
     }
-}
-
-// Applies a press to the selection model, then re-sends every button of that
-// screen from the stored selection so a lost or reverted command is restored.
-static void press_action_visual(ui::ActionGroup group, uint8_t actionIndex)
-{
-    {
-        std::lock_guard<std::mutex> lock(uiMutex);
-        actionSelection.press(group, actionIndex);
-    }
-    sync_action_buttons(group);
-}
-
-static bool is_action_lit(ui::ActionGroup group, uint8_t actionIndex)
-{
-    std::lock_guard<std::mutex> lock(uiMutex);
-    return actionSelection.is_lit(group, actionIndex);
-}
-
-static bool is_action_group_active(ui::ActionGroup group)
-{
-    std::lock_guard<std::mutex> lock(uiMutex);
-    return (0 != actionSelection.active_index()) && (group == actionSelection.active_group());
-}
-
-void reset_action_buttons()
-{
-    ui::ActionSelection before;
-    ui::ActionSelection after;
-    {
-        std::lock_guard<std::mutex> lock(uiMutex);
-        before = actionSelection;
-        actionSelection.clear();
-        after = actionSelection;
-    }
-    apply_action_changes(before, after);
 }
 
 // ─── LOCKOUT FEEDBACK ────────────────────────────────────────────────────────────────
@@ -621,6 +614,7 @@ static void update_lockout_feedback()
 
 void handle_unfold_action_button(uint8_t actionIndex)
 {
+    std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
     if (actionIndex < 1 || actionIndex > 6) return;
     if (hydraulic_actuation_inhibited())
     {
@@ -628,63 +622,26 @@ void handle_unfold_action_button(uint8_t actionIndex)
         return;
     }
 
-    if (is_action_group_active(ui::ActionGroup::Fold))
+    if (!virtualTerminalClient || !virtualTerminalClient->get_is_connected()) return;
+    const auto before = fold_sequence_selection();
+    const esp_err_t result = fold_sequence_activate_unfold_action(actionIndex);
+    apply_action_changes(before, fold_sequence_selection());
+    sync_action_buttons(ui::ActionGroup::Unfold);
+    if (ESP_OK != result)
     {
-        reset_action_buttons();
-        if (ESP_OK != fold_sequence_cancel())
-        {
-            show_blocked_press(ui::ActionGroup::Unfold);
-            return;
-        }
+        ESP_LOGE("ISO1200PT", "Unfold action failed: %s", esp_err_to_name(result));
+        show_blocked_press(ui::ActionGroup::Unfold);
+        return;
     }
-
-    if (is_action_lit(ui::ActionGroup::Unfold, actionIndex))
-    {
-        // Safe-stop toggle: pressing active action de-energizes it
-        if (ESP_OK != fold_sequence_cancel())
-        {
-            show_blocked_press(ui::ActionGroup::Unfold);
-            return;
-        }
-        press_action_visual(ui::ActionGroup::Unfold, actionIndex);
-        if (virtualTerminalClient != nullptr)
-        {
-            virtualTerminalClient->send_change_string_value(
-                VarStr_UnfoldInstruction,
-                "HYDRAULICS SAFE - IDLE"
-            );
-        }
-        if (virtualTerminalUpdateHelper != nullptr)
-        {
-            virtualTerminalUpdateHelper->set_numeric_value(VarNum_UnfoldStep, 0);
-        }
-    }
-    else
-    {
-        // Activate new action (calls fold_sequence_all_off internally to guarantee mutual exclusion)
-        if (ESP_OK != fold_sequence_activate_unfold_action(actionIndex))
-        {
-            show_blocked_press(ui::ActionGroup::Unfold);
-            return;
-        }
-        press_action_visual(ui::ActionGroup::Unfold, actionIndex);
-
-        if (virtualTerminalClient != nullptr)
-        {
-            virtualTerminalClient->send_change_string_value(
-                VarStr_UnfoldInstruction,
-                fold_sequence_get_instruction()
-            );
-        }
-        if (virtualTerminalUpdateHelper != nullptr)
-        {
-            virtualTerminalUpdateHelper->set_numeric_value(VarNum_UnfoldStep, actionIndex);
-        }
-    }
+    if (virtualTerminalClient != nullptr)
+        virtualTerminalClient->send_change_string_value(VarStr_UnfoldInstruction, fold_sequence_get_instruction());
+    if (virtualTerminalUpdateHelper != nullptr)
+        virtualTerminalUpdateHelper->set_numeric_value(VarNum_UnfoldStep, fold_sequence_get_active_action());
 }
 
 void handle_fold_action_button(uint8_t actionIndex)
 {
+    std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
     if (actionIndex < 1 || actionIndex > 6) return;
     if (hydraulic_actuation_inhibited())
     {
@@ -692,59 +649,21 @@ void handle_fold_action_button(uint8_t actionIndex)
         return;
     }
 
-    if (is_action_group_active(ui::ActionGroup::Unfold))
+    if (!virtualTerminalClient || !virtualTerminalClient->get_is_connected()) return;
+    const auto before = fold_sequence_selection();
+    const esp_err_t result = fold_sequence_activate_fold_action(actionIndex);
+    apply_action_changes(before, fold_sequence_selection());
+    sync_action_buttons(ui::ActionGroup::Fold);
+    if (ESP_OK != result)
     {
-        reset_action_buttons();
-        if (ESP_OK != fold_sequence_cancel())
-        {
-            show_blocked_press(ui::ActionGroup::Fold);
-            return;
-        }
+        ESP_LOGE("ISO1200PT", "Fold action failed: %s", esp_err_to_name(result));
+        show_blocked_press(ui::ActionGroup::Fold);
+        return;
     }
-
-    if (is_action_lit(ui::ActionGroup::Fold, actionIndex))
-    {
-        // Safe-stop toggle: pressing active action de-energizes it
-        if (ESP_OK != fold_sequence_cancel())
-        {
-            show_blocked_press(ui::ActionGroup::Fold);
-            return;
-        }
-        press_action_visual(ui::ActionGroup::Fold, actionIndex);
-        if (virtualTerminalClient != nullptr)
-        {
-            virtualTerminalClient->send_change_string_value(
-                VarStr_FoldInstruction,
-                "HYDRAULICS SAFE - IDLE"
-            );
-        }
-        if (virtualTerminalUpdateHelper != nullptr)
-        {
-            virtualTerminalUpdateHelper->set_numeric_value(VarNum_FoldStep, 0);
-        }
-    }
-    else
-    {
-        // Activate new action (calls fold_sequence_all_off internally to guarantee mutual exclusion)
-        if (ESP_OK != fold_sequence_activate_fold_action(actionIndex))
-        {
-            show_blocked_press(ui::ActionGroup::Fold);
-            return;
-        }
-        press_action_visual(ui::ActionGroup::Fold, actionIndex);
-
-        if (virtualTerminalClient != nullptr)
-        {
-            virtualTerminalClient->send_change_string_value(
-                VarStr_FoldInstruction,
-                fold_sequence_get_instruction()
-            );
-        }
-        if (virtualTerminalUpdateHelper != nullptr)
-        {
-            virtualTerminalUpdateHelper->set_numeric_value(VarNum_FoldStep, actionIndex);
-        }
-    }
+    if (virtualTerminalClient != nullptr)
+        virtualTerminalClient->send_change_string_value(VarStr_FoldInstruction, fold_sequence_get_instruction());
+    if (virtualTerminalUpdateHelper != nullptr)
+        virtualTerminalUpdateHelper->set_numeric_value(VarNum_FoldStep, fold_sequence_get_active_action());
 }
 
 // ─── POWER / MARKER / HEADLAND HANDLERS ───────────────────────────────────────────
@@ -830,46 +749,38 @@ void handle_softkey_event(
     switch (event.objectID)
     {
         case SoftKey_Run:
-            fold_sequence_cancel();
-            reset_action_buttons();
+            release_for_page_change(ActiveScreen::RUN);
             virtualTerminalUpdateHelper->set_active_data_or_alarm_mask(
                 WorkingSet_1200PT,
                 DataMask_Run
             );
-            currentScreen = ActiveScreen::RUN;
             sync_screen_buttons(ActiveScreen::RUN);
             break;
 
         case SoftKey_Unfold:
-            fold_sequence_cancel();
-            reset_action_buttons();
+            release_for_page_change(ActiveScreen::UNFOLD);
             virtualTerminalUpdateHelper->set_active_data_or_alarm_mask(
                 WorkingSet_1200PT,
                 DataMask_Unfold
             );
-            currentScreen = ActiveScreen::UNFOLD;
             sync_screen_buttons(ActiveScreen::UNFOLD);
             break;
 
         case SoftKey_Fold:
-            fold_sequence_cancel();
-            reset_action_buttons();
+            release_for_page_change(ActiveScreen::FOLD);
             virtualTerminalUpdateHelper->set_active_data_or_alarm_mask(
                 WorkingSet_1200PT,
                 DataMask_Fold
             );
-            currentScreen = ActiveScreen::FOLD;
             sync_screen_buttons(ActiveScreen::FOLD);
             break;
 
         case SoftKey_Cal:
-            fold_sequence_cancel();
-            reset_action_buttons();
+            release_for_page_change(ActiveScreen::CAL);
             virtualTerminalUpdateHelper->set_active_data_or_alarm_mask(
                 WorkingSet_1200PT,
                 DataMask_Cal
             );
-            currentScreen = ActiveScreen::CAL;
             sync_screen_buttons(ActiveScreen::CAL);
             break;
 
@@ -893,46 +804,38 @@ void handle_button_event(
     {
         // ── TOP TAB NAVIGATION ───────────────────────────────────────────────
         case Button_TabRun:
-            fold_sequence_cancel();
-            reset_action_buttons();
+            release_for_page_change(ActiveScreen::RUN);
             virtualTerminalUpdateHelper->set_active_data_or_alarm_mask(
                 WorkingSet_1200PT,
                 DataMask_Run
             );
-            currentScreen = ActiveScreen::RUN;
             sync_screen_buttons(ActiveScreen::RUN);
             break;
 
         case Button_TabUnfold:
-            fold_sequence_cancel();
-            reset_action_buttons();
+            release_for_page_change(ActiveScreen::UNFOLD);
             virtualTerminalUpdateHelper->set_active_data_or_alarm_mask(
                 WorkingSet_1200PT,
                 DataMask_Unfold
             );
-            currentScreen = ActiveScreen::UNFOLD;
             sync_screen_buttons(ActiveScreen::UNFOLD);
             break;
 
         case Button_TabFold:
-            fold_sequence_cancel();
-            reset_action_buttons();
+            release_for_page_change(ActiveScreen::FOLD);
             virtualTerminalUpdateHelper->set_active_data_or_alarm_mask(
                 WorkingSet_1200PT,
                 DataMask_Fold
             );
-            currentScreen = ActiveScreen::FOLD;
             sync_screen_buttons(ActiveScreen::FOLD);
             break;
 
         case Button_TabCal:
-            fold_sequence_cancel();
-            reset_action_buttons();
+            release_for_page_change(ActiveScreen::CAL);
             virtualTerminalUpdateHelper->set_active_data_or_alarm_mask(
                 WorkingSet_1200PT,
                 DataMask_Cal
             );
-            currentScreen = ActiveScreen::CAL;
             sync_screen_buttons(ActiveScreen::CAL);
             break;
 
@@ -984,49 +887,6 @@ void handle_button_event(
 
         case Button_UnfoldAction6:
             handle_unfold_action_button(6);
-            break;
-
-        // ── PLANT MODE BUTTONS ─────────────────────────────────────────────────
-        case Button_PlantLimitedLift:
-            if (mcp23017_output_health().has_fault())
-            {
-                show_blocked_press(ui::ActionGroup::Fold);
-            }
-            else
-            {
-                if (ESP_OK != plant_control_set_limited_lift())
-                {
-                    show_blocked_press(ui::ActionGroup::Fold);
-                }
-            }
-            break;
-
-        case Button_PlantFullLift:
-            if (mcp23017_output_health().has_fault())
-            {
-                show_blocked_press(ui::ActionGroup::Fold);
-            }
-            else
-            {
-                if (ESP_OK != plant_control_set_full_lift())
-                {
-                    show_blocked_press(ui::ActionGroup::Fold);
-                }
-            }
-            break;
-
-        case Button_PlantLower:
-            if (mcp23017_output_health().has_fault())
-            {
-                show_blocked_press(ui::ActionGroup::Fold);
-            }
-            else
-            {
-                if (ESP_OK != plant_control_set_lowered())
-                {
-                    show_blocked_press(ui::ActionGroup::Fold);
-                }
-            }
             break;
 
         // ── BULK FILL (FAN) BUTTONS ───────────────────────────────────────────
@@ -1338,7 +1198,6 @@ extern "C" void app_main()
     virtualTerminalUpdateHelper->initialize();
 
     // ── MODULE INITIALIZATION ─────────────────────────────────────────────────────
-    plant_control_init();   // Initialize plant mode, all solenoids off
     fan_vac_init();         // Initialize PWM, RPM sensor, ADC, PID controllers
     fan_vac_start();        // Start fan and vac control loops
 
@@ -1355,7 +1214,12 @@ extern "C" void app_main()
         const bool vtConnected = virtualTerminalClient->get_is_connected();
         if (vtConnected && !wasVtConnected)
         {
+            set_hydraulic_vt_connection(true);
             sync_all_buttons();
+        }
+        else if (!vtConnected && wasVtConnected)
+        {
+            set_hydraulic_vt_connection(false);
         }
         wasVtConnected = vtConnected;
 
@@ -1364,15 +1228,10 @@ extern "C" void app_main()
         const bool wasActuationInhibited = hydraulicActuationInhibited.exchange(!hydraulicControlAvailable);
         if (!hydraulicControlAvailable && !wasActuationInhibited)
         {
-            fold_sequence_cancel();
-            reset_action_buttons();
+            clear_hydraulics_for_safety();
         }
         update_lockout_feedback();
         update_display_values();
-
-        // Read S bin sensor and update plant control
-        bool sBinEmpty = gpio_get_level((gpio_num_t)PIN_SBIN_SENSOR) == 0;
-        plant_control_update_sbin(sBinEmpty);
 
         vTaskDelay(pdMS_TO_TICKS(PID_UPDATE_INTERVAL));
     }

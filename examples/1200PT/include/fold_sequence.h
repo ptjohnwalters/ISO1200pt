@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <array>
 #include "esp_err.h"
+#include "ui_state.h"
 
 // ─── SOLENOID PIN DEFINITIONS ────────────────────────────────────────────────
 // These map solenoid tag numbers to MCP23017 output pins
@@ -36,29 +37,6 @@
 #define FOLD_STEPS      6
 #define UNFOLD_STEPS    6
 
-// ─── SOLENOID STATE ARRAYS ───────────────────────────────────────────────────
-// Each row = one step in the sequence
-// Each column = solenoid 1-18 state (true = 12V, false = 0V)
-// Index 0 = solenoid 1, Index 17 = solenoid 18
-
-// FOLD sequence solenoid states (6 steps)
-// Step 1 - Retract Tongue
-// Step 2 - Rotate Bar
-// Step 3 - Latch Transport Hooks
-// Step 4 - Fold Wings
-// Step 5 - Raise Planter
-// Step 6 - Latch Wings & Center Bar
-extern const bool FOLD_STATES[FOLD_STEPS][SOLENOID_COUNT];
-
-// UNFOLD sequence solenoid states (6 steps)
-// Step 1 - Unlatch Wings & Wing Tilt
-// Step 2 - Lower Planter
-// Step 3 - Unfold Wings
-// Step 4 - Unlatch Transport Hooks
-// Step 5 - Rotate Bar
-// Step 6 - Extend Tongue
-extern const bool UNFOLD_STATES[UNFOLD_STEPS][SOLENOID_COUNT];
-
 // ─── STEP INSTRUCTIONS ───────────────────────────────────────────────────────
 // Text displayed on InCommand screen for each step
 extern const char* FOLD_INSTRUCTIONS[FOLD_STEPS];
@@ -81,25 +59,17 @@ esp_err_t fold_sequence_init();
 // Get current sequence state
 SequenceState fold_sequence_get_state();
 
-// Get current step number (1-based for display)
-uint8_t fold_sequence_get_current_step();
-
-// Start fold sequence from step 1
-esp_err_t fold_sequence_start_fold();
-
-// Start unfold sequence from step 1
-esp_err_t fold_sequence_start_unfold();
-
-// Advance to next step - called when operator presses NEXT
-// Returns true if sequence is complete
-bool fold_sequence_next_step();
-
-// Go back one step - called when operator presses PREV
-// Returns true if successfully went back
-bool fold_sequence_prev_step();
-
-// Cancel current sequence and de-energize all solenoids
+// Release a non-latched action when leaving a page.
 esp_err_t fold_sequence_cancel();
+
+// Clear all state and outputs, including latched lifts, for a safety event.
+esp_err_t fold_sequence_safety_clear();
+
+// Gate actions on the most recently observed VT connection state.
+esp_err_t fold_sequence_set_vt_connected(bool connected);
+
+// Snapshot of the single selection used for outputs and button visuals.
+ui::ActionSelection fold_sequence_selection();
 
 // Apply solenoid states for current step
 esp_err_t fold_sequence_apply_current_step();

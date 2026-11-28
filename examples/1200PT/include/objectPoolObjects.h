@@ -47,20 +47,20 @@
 #define Button_GoToFanVac            6000
 
 // ─── FOLD ACTION BUTTONS ──────────────────────────────────────────────────────
-#define Button_FoldAction1           6010   // Step 1: Retract Tongue
-#define Button_FoldAction2           6011   // Step 2: Rotate Bar
-#define Button_FoldAction3           6012   // Step 3: Latch Transport Hooks
-#define Button_FoldAction4           6013   // Step 4: Fold Wings
-#define Button_FoldAction5           6014   // Step 5: Raise Planter
-#define Button_FoldAction6           6015   // Step 6: Latch Wings & Center Bar
+#define Button_FoldAction1           6010   // BAR RAISE: FULL
+#define Button_FoldAction2           6011   // INNER MARKER: BACK
+#define Button_FoldAction3           6012   // EXTEND TONGUE: BACK
+#define Button_FoldAction4           6013   // SET TONGUE LOCK: FLOAT
+#define Button_FoldAction5           6014   // ROTATE BAR: FORWARD
+#define Button_FoldAction6           6015   // SET ROTATE LOCK: FORWARD
 
 // ─── UNFOLD ACTION BUTTONS ────────────────────────────────────────────────────
-#define Button_UnfoldAction1         6020   // Step 1: Unlatch Wings & Wing Tilt
-#define Button_UnfoldAction2         6021   // Step 2: Lower Planter
-#define Button_UnfoldAction3         6022   // Step 3: Unfold Wings
-#define Button_UnfoldAction4         6023   // Step 4: Unlatch Transport Hooks
-#define Button_UnfoldAction5         6024   // Step 5: Rotate Bar
-#define Button_UnfoldAction6         6025   // Step 6: Extend Tongue
+#define Button_UnfoldAction1         6020   // ROTATE BAR: BACK
+#define Button_UnfoldAction2         6021   // SET ROTATE LOCK: BACK
+#define Button_UnfoldAction3         6022   // RETRACT TONGUE: FORWARD
+#define Button_UnfoldAction4         6023   // SET TONGUE LOCK: FORWARD
+#define Button_UnfoldAction5         6024   // INNER MARKER: FORWARD
+#define Button_UnfoldAction6         6025   // BAR RAISE: LIMITED
 
 // ─── PLANT MODE BUTTONS ──────────────────────────────────────────────────────
 #define Button_PlantLimitedLift      6030   // Activate limited lift

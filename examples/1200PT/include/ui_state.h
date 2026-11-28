@@ -1,10 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include "hydraulic_valves.h"
 
-// Hardware-independent VT button state for the 1200PT screens.
-// Nothing in this header touches outputs, the VT, NVS or any other module; it
-// only tracks which on-screen button is lit and which colours that implies.
+// Hardware-independent selection and VT button state for the 1200PT screens.
 
 namespace ui
 {
@@ -180,7 +179,7 @@ enum class ActionGroup : std::uint8_t
     Fold
 };
 
-// At most one action button (of either screen) is lit at any time.
+// One selection drives both hydraulic outputs and button styles.
 class ActionSelection
 {
 public:
@@ -193,7 +192,8 @@ public:
 
     Result press(ActionGroup group, std::uint8_t index)
     {
-        if ((index < 1) || (index > ACTION_COUNT))
+        if (((group != ActionGroup::Unfold) && (group != ActionGroup::Fold)) ||
+            (index < 1) || (index > ACTION_COUNT))
         {
             return Result::Ignored;
         }
@@ -210,6 +210,28 @@ public:
     void clear()
     {
         activeIndex = 0;
+    }
+
+    bool is_latched_lift() const
+    {
+        return is_lit(ActionGroup::Unfold, 6) || is_lit(ActionGroup::Fold, 1);
+    }
+
+    void leave_page()
+    {
+        if (!is_latched_lift()) clear();
+    }
+
+    hydraulic::Function function() const
+    {
+        if (0 == activeIndex) return hydraulic::Function::None;
+        if (ActionGroup::Unfold == activeGroup) return hydraulic::UNFOLD_FUNCTIONS[activeIndex - 1];
+        return hydraulic::FOLD_FUNCTIONS[activeIndex - 1];
+    }
+
+    std::uint32_t outputs() const
+    {
+        return hydraulic::outputs_for(function());
     }
 
     // 0 = nothing lit, otherwise 1..ACTION_COUNT
