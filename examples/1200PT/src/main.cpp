@@ -208,6 +208,32 @@ static bool persist_calibration_value(const char *key, std::uint16_t value,
     return true;
 }
 
+static bool persist_setting_u8(const char *key, std::uint8_t value, std::uint8_t previousValue)
+{
+    if (!calibrationNvsReady)
+    {
+        return false;
+    }
+
+    esp_err_t result = nvs_set_u8(calibrationNvsHandle, key, value);
+    if (ESP_OK != result)
+    {
+        ESP_LOGE("ISO1200PT", "Failed to stage setting %s: %s", key, esp_err_to_name(result));
+        return false;
+    }
+    result = nvs_commit(calibrationNvsHandle);
+    if (ESP_OK != result)
+    {
+        ESP_LOGE("ISO1200PT", "Failed to save setting %s: %s", key, esp_err_to_name(result));
+        if (ESP_OK == nvs_set_u8(calibrationNvsHandle, key, previousValue))
+        {
+            nvs_commit(calibrationNvsHandle);
+        }
+        return false;
+    }
+    return true;
+}
+
 static void save_calibration_point(calibration::Point point, uint16_t objectId, std::uint16_t newValue)
 {
     calibration::SaveResult result;
@@ -946,7 +972,7 @@ static void toggle_bulk_fill_headland()
             !previousState,
             newState,
             [previousState](const char *key, std::uint8_t value) {
-                return persist_calibration_value(key, value, previousState ? 1 : 0);
+                return persist_setting_u8(key, value, previousState ? 1 : 0);
             }
         );
     }
