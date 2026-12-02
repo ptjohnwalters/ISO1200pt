@@ -29,7 +29,7 @@ For the first bring-up, power both MCP23017 chips from **3.3 V**. The MCP23017 s
 
 Tie each MCP23017 RESET pin high to its 3.3 V supply. **Do not leave RESET floating.** The firmware probes both addresses during startup and reports whether each chip was found.
 
-Fold, unfold and plant hydraulic actuation is inhibited only by an MCP23017 output-board fault. Fan or vacuum power state, sensor readings and faults do not gate hydraulic outputs.
+Fold and unfold hydraulic actuation is inhibited by an MCP23017 output-board fault. A frame-height sensor fault also clears all hydraulic outputs and locks out hydraulic actions until the sensor has been valid for 1 second and the operator presses an action button again. Fan or vacuum power state and other sensor readings do not gate hydraulic outputs.
 
 ## 3. Relay boards and solenoid channel map
 
@@ -86,8 +86,13 @@ For later coil tests, install a flyback diode across every 12 V coil, fuse the 1
 | Fan RPM pulse input | GPIO34 | Input with rising-edge interrupt |
 | Vacuum pressure input | GPIO35 | ADC1 channel 7; 12-bit read |
 | S-bin sensor input | GPIO36 | Digital input |
+| Frame-height potentiometer wiper | GPIO32 | ADC1 channel 4; 12-bit raw counts |
 
 GPIO34, GPIO35 and GPIO36 are input-only ESP32 pins and have no usable internal pull-up or pull-down. The fan RPM input needs an **external 10 kΩ pull-up to 3.3 V**; its firmware configuration does not enable an internal pull-up. Keep the vacuum pressure signal at or below **3.3 V** at GPIO35; use a suitable divider if the sensor can output 5 V. GPIO36 is configured as an input with no internal pulls. The required external bias for the S-bin signal depends on the sensor output; the firmware does not specify a pull resistor.
+
+Connect the confirmed **5 kΩ potentiometer** across 3.3 V and ground. Its wiper travels from **500 Ω to 4.5 kΩ** and connects to GPIO32 through a **1 kΩ series resistor**. Add **0.1 µF from GPIO32 to ground** and a **100 kΩ pull-down from GPIO32 to ground**. GPIO32 is ADC1; firmware averages 64 raw 12-bit samples every 20 ms and does not convert them to inches, percentages, or volts. Readings below 164 counts or above 3931 counts held for 200 ms, or a stale sample for 200 ms, cause a latched sensor fault.
+
+The CAL screen saves Full Raise, Limited Raise, Start Plant, and Stop Plant as raw ADC counts in NVS. Start Plant and Stop Plant are stored and validated against the pot direction, but they are **not acted on** by this firmware change.
 
 ## 5. Power and safety checks
 

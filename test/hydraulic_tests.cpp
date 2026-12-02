@@ -198,6 +198,18 @@ void test_actions()
     CHECK(hydraulic::PLANT_OUTPUTS[0] == lift);
     CHECK(hydraulic::PLANT_OUTPUTS[1] == lift);
 
+    CHECK(ESP_OK == fold_sequence_safety_clear());
+    fold_sequence_prepare_lift_solenoids(false);
+    CHECK(ESP_OK == press(ui::ActionGroup::Unfold, 6));
+    CHECK(output_mask() == a);
+    CHECK(ESP_OK == fold_sequence_set_lift_solenoids_enabled(true));
+    CHECK(output_mask() == lift);
+    CHECK(ESP_OK == fold_sequence_set_lift_solenoids_enabled(false));
+    CHECK(output_mask() == a);
+    CHECK(ESP_OK == press(ui::ActionGroup::Unfold, 1));
+    CHECK(output_mask() == rotate);
+    CHECK((output_mask() & mask({2, 4})) == 0);
+
     CHECK(ESP_OK == press(ui::ActionGroup::Unfold, 6));
     CHECK(ESP_OK == fold_sequence_set_vt_connected(false));
     CHECK(0 == output_mask());

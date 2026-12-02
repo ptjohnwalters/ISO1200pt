@@ -6,6 +6,12 @@ fold/unfold sequences, fan and vacuum settings, and status information. The
 firmware uses an MCP2515 CAN interface, MCP23017 output boards, relay boards,
 and the sensors and PWM outputs described in the wiring guide.
 
+The frame-height input is read as raw 12-bit ADC counts on GPIO32. LIMITED and
+FULL lift use their saved count limits to drop only solenoids 2 and 4, with a
+40-count hysteresis margin; the shared group-A outputs remain energized. Start
+Plant and Stop Plant marks are stored and shown but are **not acted on** by this
+change.
+
 > [!CAUTION]
 > ## SAFETY
 >

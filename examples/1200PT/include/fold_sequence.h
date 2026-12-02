@@ -68,6 +68,11 @@ esp_err_t fold_sequence_safety_clear();
 // Gate actions on the most recently observed VT connection state.
 esp_err_t fold_sequence_set_vt_connected(bool connected);
 
+// Set the lift valves before selecting a lift without writing current outputs.
+void fold_sequence_prepare_lift_solenoids(bool enabled);
+// Update the active lift valves through the normal guarded output writer.
+esp_err_t fold_sequence_set_lift_solenoids_enabled(bool enabled);
+
 // Snapshot of the single selection used for outputs and button visuals.
 ui::ActionSelection fold_sequence_selection();
 

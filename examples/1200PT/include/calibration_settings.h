@@ -12,18 +12,19 @@ enum class Point
     StopPlant
 };
 
-static constexpr std::uint8_t FULL_RAISE_DEFAULT = 95;
-static constexpr std::uint8_t LIMITED_RAISE_DEFAULT = 75;
-static constexpr std::uint8_t START_PLANT_DEFAULT = 15;
-static constexpr std::uint8_t STOP_PLANT_DEFAULT = 0;
-static constexpr std::uint8_t MAX_PERCENT = 100;
+static constexpr std::uint16_t ADC_MAX_COUNT = 4095;
+static constexpr std::uint16_t MIN_DIRECTION_SPAN = 200;
 
 struct Points
 {
-    std::uint8_t fullRaise = FULL_RAISE_DEFAULT;
-    std::uint8_t limitedRaise = LIMITED_RAISE_DEFAULT;
-    std::uint8_t startPlant = START_PLANT_DEFAULT;
-    std::uint8_t stopPlant = STOP_PLANT_DEFAULT;
+    std::uint16_t fullRaise = 0;
+    std::uint16_t limitedRaise = 0;
+    std::uint16_t startPlant = 0;
+    std::uint16_t stopPlant = 0;
+    bool fullRaiseSet = false;
+    bool limitedRaiseSet = false;
+    bool startPlantSet = false;
+    bool stopPlantSet = false;
 };
 
 inline const char *key(Point point)
@@ -31,18 +32,18 @@ inline const char *key(Point point)
     switch (point)
     {
         case Point::FullRaise:
-            return "full_raise";
+            return "full_raise_cnt";
         case Point::LimitedRaise:
-            return "limited_raise";
+            return "limited_cnt";
         case Point::StartPlant:
-            return "start_plant";
+            return "start_plant_cnt";
         case Point::StopPlant:
-            return "stop_plant";
+            return "stop_plant_cnt";
     }
     return "";
 }
 
-inline std::uint8_t &value(Points &points, Point point)
+inline std::uint16_t &value(Points &points, Point point)
 {
     switch (point)
     {
@@ -58,31 +59,79 @@ inline std::uint8_t &value(Points &points, Point point)
     return points.fullRaise;
 }
 
-template <typename Reader>
-std::uint8_t load_value(Reader read, const char *name, std::uint8_t defaultValue)
+inline bool &is_set(Points &points, Point point)
 {
-    std::uint8_t storedValue = 0;
-    if (!read(name, storedValue) || (storedValue > MAX_PERCENT))
+    switch (point)
     {
-        return defaultValue;
+        case Point::FullRaise:
+            return points.fullRaiseSet;
+        case Point::LimitedRaise:
+            return points.limitedRaiseSet;
+        case Point::StartPlant:
+            return points.startPlantSet;
+        case Point::StopPlant:
+            return points.stopPlantSet;
     }
-    return storedValue;
+    return points.fullRaiseSet;
+}
+
+template <typename Reader>
+void load_point(Reader read, Point point, Points &points)
+{
+    std::uint16_t storedValue = 0;
+    if (read(key(point), storedValue) && (storedValue <= ADC_MAX_COUNT))
+    {
+        value(points, point) = storedValue;
+        is_set(points, point) = true;
+    }
 }
 
 template <typename Reader>
 Points load_points(Reader read)
 {
     Points points;
-    points.fullRaise = load_value(read, key(Point::FullRaise), FULL_RAISE_DEFAULT);
-    points.limitedRaise = load_value(read, key(Point::LimitedRaise), LIMITED_RAISE_DEFAULT);
-    points.startPlant = load_value(read, key(Point::StartPlant), START_PLANT_DEFAULT);
-    points.stopPlant = load_value(read, key(Point::StopPlant), STOP_PLANT_DEFAULT);
-    if (points.stopPlant > points.startPlant)
+    load_point(read, Point::FullRaise, points);
+    load_point(read, Point::LimitedRaise, points);
+    load_point(read, Point::StartPlant, points);
+    load_point(read, Point::StopPlant, points);
+    if (points.fullRaiseSet && points.startPlantSet && points.stopPlantSet)
     {
-        points.startPlant = START_PLANT_DEFAULT;
-        points.stopPlant = STOP_PLANT_DEFAULT;
+        const int span = static_cast<int>(points.fullRaise) - points.stopPlant;
+        const bool directionKnown =
+            (span >= MIN_DIRECTION_SPAN) || (span <= -MIN_DIRECTION_SPAN);
+        const bool invalidOrder =
+            (span >= MIN_DIRECTION_SPAN && points.stopPlant > points.startPlant) ||
+            (span <= -MIN_DIRECTION_SPAN && points.stopPlant < points.startPlant);
+        if (directionKnown && invalidOrder)
+        {
+            points.startPlant = 0;
+            points.stopPlant = 0;
+            points.startPlantSet = false;
+            points.stopPlantSet = false;
+        }
     }
     return points;
+}
+
+enum class Direction : std::int8_t
+{
+    Down = -1,
+    Up = 1
+};
+
+inline bool determine_direction(const Points &points, Direction &direction)
+{
+    if (!points.fullRaiseSet || !points.stopPlantSet)
+    {
+        return false;
+    }
+    const int span = static_cast<int>(points.fullRaise) - points.stopPlant;
+    if ((span < MIN_DIRECTION_SPAN) && (span > -MIN_DIRECTION_SPAN))
+    {
+        return false;
+    }
+    direction = (span > 0) ? Direction::Up : Direction::Down;
+    return true;
 }
 
 enum class SaveResult
@@ -93,31 +142,63 @@ enum class SaveResult
     StorageFailure
 };
 
+inline bool plant_order_is_valid(const Points &points,
+                                 std::uint16_t startPlant,
+                                 std::uint16_t stopPlant)
+{
+    if (!points.fullRaiseSet)
+    {
+        return true;
+    }
+    const int span = static_cast<int>(points.fullRaise) - stopPlant;
+    if (span >= MIN_DIRECTION_SPAN) return stopPlant <= startPlant;
+    if (span <= -MIN_DIRECTION_SPAN) return stopPlant >= startPlant;
+    return true;
+}
+
 template <typename Writer>
 SaveResult save_point(Point point, std::uint32_t newValue, Points &points, Writer write)
 {
-    if (newValue > MAX_PERCENT)
+    if (newValue > ADC_MAX_COUNT)
     {
         return SaveResult::InvalidValue;
     }
-    if ((Point::StartPlant == point) && (newValue < points.stopPlant))
+
+    const auto candidate = static_cast<std::uint16_t>(newValue);
+    std::uint16_t fullRaise = points.fullRaise;
+    std::uint16_t startPlant = points.startPlant;
+    std::uint16_t stopPlant = points.stopPlant;
+    bool fullRaiseSet = points.fullRaiseSet;
+    bool startPlantSet = points.startPlantSet;
+    bool stopPlantSet = points.stopPlantSet;
+    if (Point::FullRaise == point)
+    {
+        fullRaise = candidate;
+        fullRaiseSet = true;
+    }
+    if (Point::StartPlant == point) startPlant = candidate;
+    if (Point::StopPlant == point) stopPlant = candidate;
+    if (Point::StartPlant == point) startPlantSet = true;
+    if (Point::StopPlant == point) stopPlantSet = true;
+    const int span = static_cast<int>(fullRaise) - stopPlant;
+    const bool invalidOrder =
+        (span >= MIN_DIRECTION_SPAN && stopPlant > startPlant) ||
+        (span <= -MIN_DIRECTION_SPAN && stopPlant < startPlant);
+    if (fullRaiseSet && startPlantSet && stopPlantSet && invalidOrder)
     {
         return SaveResult::InvalidOrder;
     }
-    if ((Point::StopPlant == point) && (newValue > points.startPlant))
-    {
-        return SaveResult::InvalidOrder;
-    }
-    if (!write(key(point), static_cast<std::uint8_t>(newValue)))
+
+    if (!write(key(point), candidate))
     {
         return SaveResult::StorageFailure;
     }
-    value(points, point) = static_cast<std::uint8_t>(newValue);
+    value(points, point) = candidate;
+    is_set(points, point) = true;
     return SaveResult::Saved;
 }
 
 // ─── BULK FILL HEADLAND ──────────────────────────────────────────────────────
-// Persisted next to the calibration points (same NVS namespace, u8 0 / 1).
 // This setting is stored and displayed only; it is not wired to any output.
 static constexpr bool BULK_FILL_HEADLAND_DEFAULT = false;
 
@@ -137,7 +218,6 @@ bool load_bulk_fill_headland(Reader read)
     return 1 == storedValue;
 }
 
-// Persists the requested state; the in-memory state only changes on success.
 template <typename Writer>
 SaveResult save_bulk_fill_headland(bool enabled, bool &state, Writer write)
 {
