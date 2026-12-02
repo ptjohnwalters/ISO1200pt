@@ -15,6 +15,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(
   unit_tests
   calibration_settings_tests.cpp
+  frame_lift_control_tests.cpp
   ui_state_tests.cpp
   lockout_feedback_tests.cpp
   mcp23017_output_safety_tests.cpp)
@@ -32,5 +33,6 @@ target_include_directories(
   hydraulic_tests PRIVATE host_stubs ../examples/1200PT/include)
 add_test(NAME hydraulic_tests COMMAND hydraulic_tests)
 add_test(NAME hydraulic_fault_test COMMAND hydraulic_tests --fault)
+add_test(NAME hydraulic_lift_cutoff_test COMMAND hydraulic_tests --cutoff)
 include(GoogleTest)
 gtest_discover_tests(unit_tests)

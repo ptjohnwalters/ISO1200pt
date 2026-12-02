@@ -43,6 +43,7 @@ const char* UNFOLD_INSTRUCTIONS[UNFOLD_STEPS] = {
 static ui::ActionSelection selection;
 static std::mutex selectionMutex;
 static bool vtConnected = false;
+static bool liftCutoffActive = false;
 
 // ─── PRIVATE HELPER FUNCTIONS ────────────────────────────────────────────────
 
@@ -126,6 +127,7 @@ esp_err_t fold_sequence_init()
         std::lock_guard<std::mutex> lock(selectionMutex);
         selection.clear();
         vtConnected = false;
+        liftCutoffActive = false;
     }
     mcp23017_output_init();
 
@@ -224,6 +226,21 @@ static esp_err_t write_selection_locked()
     return write_all_off_locked();
 }
 
+static esp_err_t write_selection_outputs_locked(const ui::ActionSelection &selected)
+{
+    bool states[SOLENOID_COUNT] = {};
+    std::uint32_t outputs = selected.outputs();
+    if (liftCutoffActive && selected.is_latched_lift())
+    {
+        outputs &= ~(hydraulic::solenoid(2) | hydraulic::solenoid(4));
+    }
+    for (unsigned i = 0; i < SOLENOID_COUNT; ++i)
+    {
+        states[i] = (outputs & (std::uint32_t{1} << i)) != 0;
+    }
+    return apply_solenoid_states(states);
+}
+
 static esp_err_t replace_selection_locked(const ui::ActionSelection &next)
 {
     esp_err_t result = write_selection_locked();
@@ -231,12 +248,10 @@ static esp_err_t replace_selection_locked(const ui::ActionSelection &next)
     if (ESP_OK != result) return result;
     if (next.active_index())
     {
-        bool states[SOLENOID_COUNT] = {};
-        const uint32_t outputs = next.outputs();
-        for (unsigned i = 0; i < SOLENOID_COUNT; ++i) states[i] = (outputs & (uint32_t{1} << i)) != 0;
-        result = apply_solenoid_states(states);
+        result = write_selection_outputs_locked(next);
         if (ESP_OK == result) selection = next;
     }
+    if (!next.is_latched_lift()) liftCutoffActive = false;
     return result;
 }
 
@@ -273,6 +288,7 @@ esp_err_t fold_sequence_safety_clear()
 {
     std::lock_guard<std::mutex> lock(selectionMutex);
     ui::ActionSelection empty;
+    liftCutoffActive = false;
     return replace_selection_locked(empty);
 }
 
@@ -282,6 +298,7 @@ esp_err_t fold_sequence_set_vt_connected(bool connected)
     vtConnected = connected;
     if (connected) return ESP_OK;
     ui::ActionSelection empty;
+    liftCutoffActive = false;
     return replace_selection_locked(empty);
 }
 
@@ -311,11 +328,26 @@ esp_err_t fold_sequence_apply_current_step()
         return ESP_OK == result ? ESP_ERR_INVALID_STATE : result;
     }
     if (!selection.active_index()) return ESP_OK;
-    bool states[SOLENOID_COUNT] = {};
-    const uint32_t outputs = selection.outputs();
-    for (unsigned i = 0; i < SOLENOID_COUNT; ++i) states[i] = (outputs & (uint32_t{1} << i)) != 0;
-    const esp_err_t result = apply_solenoid_states(states);
+    const esp_err_t result = write_selection_outputs_locked(selection);
     if (ESP_OK != result) selection.clear();
+    return result;
+}
+
+esp_err_t fold_sequence_set_lift_cutoff(bool cutoff)
+{
+    std::lock_guard<std::mutex> lock(selectionMutex);
+    liftCutoffActive = cutoff;
+    if (!selection.is_latched_lift()) return ESP_OK;
+    if (!vtConnected || mcp23017_output_health().has_fault())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const esp_err_t result = write_selection_outputs_locked(selection);
+    if (ESP_OK != result)
+    {
+        selection.clear();
+        liftCutoffActive = false;
+    }
     return result;
 }
 

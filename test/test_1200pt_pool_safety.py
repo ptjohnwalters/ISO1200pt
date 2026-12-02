@@ -59,7 +59,10 @@ class PoolSafetyTests(unittest.TestCase):
         replacement = FOLD_CPP.split("static esp_err_t replace_selection_locked", 1)[1].split(
             "\nui::ActionSelection fold_sequence_selection()", 1
         )[0]
-        self.assertLess(replacement.index("write_selection_locked()"), replacement.index("apply_solenoid_states("))
+        self.assertLess(
+            replacement.index("write_selection_locked()"),
+            replacement.index("write_selection_outputs_locked("),
+        )
 
     def test_fan_vac_faults_and_power_states_cannot_gate_hydraulics(self):
         self.assertIn(
@@ -106,6 +109,22 @@ class PoolSafetyTests(unittest.TestCase):
         self.assertIn("update_display_values();\n", MAIN_CPP)
         self.assertIn("vTaskDelay(pdMS_TO_TICKS(PID_UPDATE_INTERVAL));", MAIN_CPP)
 
+    def test_page_and_tab_changes_preserve_armed_lift_state(self):
+        release = MAIN_CPP.split("static void release_for_page_change", 1)[1].split(
+            "static void clear_hydraulics_for_safety", 1
+        )[0]
+        self.assertIn("fold_sequence_cancel();", release)
+        self.assertNotIn("frame_height_sensor::disarm()", release)
+        for tab in ("Run", "Unfold", "Fold", "Cal"):
+            self.assertRegex(
+                MAIN_CPP,
+                rf"case Button_Tab{tab}:\s*release_for_page_change\(ActiveScreen::",
+            )
+        hydraulic = (REPOSITORY_ROOT / "test/hydraulic_tests.cpp").read_text()
+        lift_test = hydraulic.split("void test_lift_cutoff()", 1)[1].split("\n}", 1)[0]
+        self.assertIn("fold_sequence_cancel()", lift_test)
+        self.assertIn("fold_sequence_set_lift_cutoff(false)", lift_test)
+
     def test_calibration_screen_has_four_compact_coloured_set_rows(self):
         root = ET.parse(POOL_XML).getroot()
         objects = {
@@ -115,9 +134,9 @@ class PoolSafetyTests(unittest.TestCase):
         }
         fonts = {element.get("name"): element for element in root.findall("fontattributes")}
         rows = (
-            ("FullRaise", "FULL RAISE", "black", 150, "Btn_CalSetFullRaise", "95"),
-            ("LimitedRaise", "LIMITED RAISE", "green", 190, "Btn_CalSetLimitedRaise", "75"),
-            ("StartPlant", "START PLANT", "teal", 230, "Btn_CalSetStartPlant", "15"),
+            ("FullRaise", "FULL RAISE", "black", 150, "Btn_CalSetFullRaise", "0"),
+            ("LimitedRaise", "LIMITED RAISE", "green", 190, "Btn_CalSetLimitedRaise", "0"),
+            ("StartPlant", "START PLANT", "teal", 230, "Btn_CalSetStartPlant", "0"),
             ("StopPlant", "STOP PLANT", "olive", 270, "Btn_CalSetStopPlant", "0"),
         )
         for suffix, label, colour, y, button_name, default_value in rows:
@@ -128,7 +147,7 @@ class PoolSafetyTests(unittest.TestCase):
 
             number = objects[f"Num_Cal{suffix}"]
             self.assertEqual(number.get("value"), default_value)
-            self.assertEqual(number.get("max_value"), "100")
+            self.assertEqual(number.get("max_value"), "4095")
             self.assertEqual(int(number.get("y")), y)
 
             button = objects[button_name]
@@ -143,6 +162,8 @@ class PoolSafetyTests(unittest.TestCase):
         self.assertEqual(objects["Label_FramePos"].get("value"), "FRAME POSITION:")
         self.assertEqual(objects["Num_CalPosition"].get("x"), "214")
         self.assertEqual(objects["Num_CalPosition"].get("y"), "101")
+        self.assertEqual(objects["Label_CalCounts"].get("value"), "cnt")
+        self.assertEqual(objects["Num_CalPosition"].get("max_value"), "4095")
         self.assertEqual(objects["Divider_Cal2"].get("y"), "352")
         self.assertEqual(objects["Str_CalFaultMessage"].get("y"), "378")
 
@@ -164,7 +185,7 @@ class PoolSafetyTests(unittest.TestCase):
         )
         self.assertNotIn(b"ZERO SENSOR", POOL_IOP.read_bytes())
 
-    def test_four_calibration_handlers_persist_and_validate_plant_order(self):
+    def test_four_calibration_handlers_save_raw_counts_and_validate_plant_order(self):
         header = POOL_HEADER.read_text()
         for button, point in (
             ("FullRaise", "FullRaise"),
@@ -184,15 +205,35 @@ class PoolSafetyTests(unittest.TestCase):
         self.assertIn("calibration::Point::StopPlant", stop_handler)
         self.assertIn("calibration::load_points", MAIN_CPP)
         self.assertIn("calibration::save_point", MAIN_CPP)
-        self.assertIn("nvs_get_u8", MAIN_CPP)
+        self.assertIn("nvs_get_u16", MAIN_CPP)
+        self.assertIn("nvs_set_u16", MAIN_CPP)
+        self.assertIn("nvs_get_u8", MAIN_CPP)  # bulk-fill setting remains u8
         self.assertIn("nvs_set_u8", MAIN_CPP)
         self.assertIn("nvs_commit", MAIN_CPP)
-        self.assertIn("const uint32_t position = 15 + ((step * 80) / FOLD_STEPS);", MAIN_CPP)
-        self.assertIn("const uint32_t position = 95 - ((step * 80) / UNFOLD_STEPS);", MAIN_CPP)
-        self.assertIn("if (position + 5 >= fullRaise)", MAIN_CPP)
+        self.assertIn("sensor.rawCount", MAIN_CPP)
+        self.assertIn("virtualTerminalUpdateHelper->set_numeric_value(VarNum_CalPosition, frameSensor.rawCount);", MAIN_CPP)
+        self.assertNotIn("const uint32_t position = 15 + ((step * 80) / FOLD_STEPS);", MAIN_CPP)
+        self.assertNotIn("const uint32_t position = 95 - ((step * 80) / UNFOLD_STEPS);", MAIN_CPP)
+        self.assertIn('return "full_raise_cnt";', (REPOSITORY_ROOT / "examples/1200PT/include/calibration_settings.h").read_text())
+        self.assertIn('return "limited_cnt";', (REPOSITORY_ROOT / "examples/1200PT/include/calibration_settings.h").read_text())
+        self.assertIn('return "start_plant_cnt";', (REPOSITORY_ROOT / "examples/1200PT/include/calibration_settings.h").read_text())
+        self.assertIn('return "stop_plant_cnt";', (REPOSITORY_ROOT / "examples/1200PT/include/calibration_settings.h").read_text())
         self.assertNotIn("plant_control_", start_handler + stop_handler)
         for removed_symbol in ("Button_CalZero", "Button_CalSetTransport", "Button_CalSetPlant"):
             self.assertNotIn(removed_symbol, MAIN_CPP)
+
+    def test_frame_sensor_uses_gpio32_raw_adc_and_preserves_task_rate(self):
+        source = (REPOSITORY_ROOT / "examples/1200PT/src/frame_height_sensor.cpp").read_text()
+        self.assertIn("GPIO_NUM_32", source)
+        self.assertIn("ADC1_CHANNEL_4", source)
+        self.assertIn("ADC_ATTEN_DB_11", source)
+        self.assertIn("ADC_WIDTH_BIT_12", source)
+        self.assertIn("FRAME_SENSOR_SAMPLE_COUNT = 64", source)
+        self.assertIn("pdMS_TO_TICKS(20)", source)
+        self.assertNotIn("esp_adc_cal", source)
+        self.assertIn("fold_sequence_set_lift_cutoff", source)
+        self.assertIn("fold_sequence_safety_clear", source)
+        self.assertIn("CONFIG_FREERTOS_HZ=1000", (REPOSITORY_ROOT / "examples/1200PT/sdkconfig.defaults").read_text())
 
     def test_marker_and_headland_are_not_wired_to_outputs(self):
         marker = MAIN_CPP.split("static void handle_marker_side_button", 1)[1].split("static void toggle_bulk_fill_headland", 1)[0]

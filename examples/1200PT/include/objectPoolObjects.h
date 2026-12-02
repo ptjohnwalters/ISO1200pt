@@ -116,7 +116,7 @@
 #define OutStr_CalStartPlant         11014
 #define OutStr_CalStopPlant          11015
 #define OutStr_Diagnostics           11016  // "SYSTEM STATUS & FAULTS:"
-#define OutStr_CalPercent            11017  // "%"
+#define OutStr_CalCounts             11017  // "cnt"
 #define OutStr_FanActualUnit         11018  // "RPM"
 #define OutStr_VacActualUnit         11019  // "in H2O"
 #define OutStr_FanSetpoint           11028  // "SETPOINT:"
@@ -147,10 +147,10 @@
 #define OutStr_BtnLimitedLift        11041  // "LIMITED LIFT"
 #define OutStr_BtnFullLift           11042  // "FULL LIFT"
 #define OutStr_BtnLower              11043  // "LOWER"
-#define OutStr_CalFullRaisePercent   11048  // "%"
-#define OutStr_CalLimitedPercent     11049  // "%"
-#define OutStr_CalStartPlantPercent  11066  // "%"
-#define OutStr_CalStopPlantPercent   11067  // "%"
+#define OutStr_CalFullRaiseCounts    11048  // "cnt"
+#define OutStr_CalLimitedCounts      11049  // "cnt"
+#define OutStr_CalStartPlantCounts  11066  // "cnt"
+#define OutStr_CalStopPlantCounts   11067  // "cnt"
 #define OutStr_BtnSetStopPlant       11068  // "SET"
 #define OutStr_BtnVacPowerOff        11069  // "OFF"
 #define OutStr_BtnFanPowerOff        11070  // "OFF"
@@ -216,7 +216,7 @@
 #define VarNum_FanRPMActual          21003  // Live fan RPM reading
 #define VarNum_VacTarget             21004  // Operator set vac pressure target
 #define VarNum_VacActual             21005  // Live vac pressure reading
-#define VarNum_CalPosition           21010  // Live frame position percentage (0-100)
+#define VarNum_CalPosition           21010  // Live raw ADC count (0-4095)
 #define VarNum_CalFullRaise          21011
 #define VarNum_CalLimitedRaise       21012
 #define VarNum_CalStartPlant         21014

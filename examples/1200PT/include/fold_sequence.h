@@ -74,6 +74,9 @@ ui::ActionSelection fold_sequence_selection();
 // Apply solenoid states for current step
 esp_err_t fold_sequence_apply_current_step();
 
+// Drop only solenoids 2 and 4 while a latched lift is at its calibrated limit.
+esp_err_t fold_sequence_set_lift_cutoff(bool cutoff);
+
 // Activate a specific fold action (1-based: 1..6). De-energizes all outputs before applying states.
 esp_err_t fold_sequence_activate_fold_action(uint8_t actionIndex);
 

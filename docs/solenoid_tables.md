@@ -22,6 +22,27 @@ the same valve combinations because the tractor lever determines oil direction.
 The PLANT reference row records the single lift output state shared by limited
 and full lift; it is not a VT screen or a direct output control.
 
+## Frame-height lift cutoff
+
+UNFOLD row 6 (LIMITED LIFT) and FOLD row 1 (FULL LIFT) are armed lift modes.
+While the frame-height count is on the safe side of the selected saved mark,
+the complete output set is group A plus solenoids 2 and 4. LIMITED uses the
+saved `limited_cnt`; FULL uses `full_raise_cnt`. The safe direction is derived
+from `full_raise_cnt - stop_plant_cnt`; missing marks or a separation under
+200 counts prevent arming.
+
+At the selected limit, **only solenoids 2 and 4 turn off**. Group A and all
+other outputs remain energized. Solenoids 2 and 4 turn back on only after the
+count moves 40 counts past the limit in the return direction. Starting LIMITED
+above its mark therefore starts with 2 and 4 off. The output cutoff is applied
+through the same shared output writer as the other hydraulic actions.
+
+The frame sensor fault conditions and operator recovery are documented in the
+[hardware bring-up guide](../WIRING_GUIDE.md). A fault clears all outputs and
+the active selection; it does not resume a lift when readings recover.
+`start_plant_cnt` and `stop_plant_cnt` are saved as raw counts and used only to
+validate sensor direction. They do not operate any outputs in this change.
+
 UNFOLD row 6 and FOLD row 1 remain active across page changes. A different
 action replaces the active action; pressing the same action switches it off.
 An output-board fault or VT disconnect clears the selection and requests all
