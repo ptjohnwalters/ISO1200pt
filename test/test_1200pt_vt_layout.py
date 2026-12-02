@@ -18,7 +18,7 @@ POOL_HEADER = (REPOSITORY_ROOT / "examples/1200PT/include/objectPoolObjects.h").
 
 # Strings written at runtime by examples/1200PT/src/main.cpp and fold_sequence.cpp.
 RUNTIME_STRINGS = {
-    "Str_CalPositionState": ["MID RANGE", "TRANSPORT RANGE", "PLANT RANGE"],
+    "Str_CalPositionState": ["LIVE COUNTS"],
     "Str_CalFaultMessage": ["STATUS: OK - NO ACTIVE FAULTS", "CALIBRATION SAVE FAILED",
                             "START PLANT MUST BE >= STOP PLANT", "STOP PLANT MUST BE <= START PLANT"],
     "Str_MarkerDetail": ["OFF", "LEFT", "RIGHT", "LEFT + RIGHT", "AUTO"],
@@ -240,18 +240,26 @@ class VtLayoutTests(unittest.TestCase):
         self.assertEqual(geometry("Label_CalTitle"), (20, 79, 240, 20))
         self.assertEqual(geometry("Label_FramePos"), (20, 105, 190, 26))
         self.assertEqual(geometry("Num_CalPosition"), (214, 101, 70, 32))
-        self.assertEqual(geometry("Label_CalPercent"), (288, 105, 24, 26))
-        rows = (("FullRaise", "black", 150, "Label_CalFullRaisePercent"),
-                ("LimitedRaise", "green", 190, "Label_CalLimitedPercent"),
-                ("StartPlant", "teal", 230, "Label_CalStartPlantPercent"),
-                ("StopPlant", "olive", 270, "Label_CalStopPlantPercent"))
-        for key, colour, y, percent in rows:
+        self.assertEqual(geometry("Label_CalCounts"), (288, 105, 48, 26))
+        self.assertEqual(geometry("Str_CalPositionState"), (340, 105, 120, 26))
+        rows = (("FullRaise", "black", 150, "Label_CalFullRaiseCounts"),
+                ("LimitedRaise", "green", 190, "Label_CalLimitedRaiseCounts"),
+                ("StartPlant", "teal", 230, "Label_CalStartPlantCounts"),
+                ("StopPlant", "olive", 270, "Label_CalStopPlantCounts"))
+        for key, colour, y, counts in rows:
             self.assertEqual(geometry(f"Label_Cal{key}"), (20, y, 170, 30))
             self.assertEqual(OBJECTS[f"Label_Cal{key}"].get("font_attributes"), f"Fit12x16_{colour}")
             self.assertEqual(geometry(f"Num_Cal{key}"), (200, y, 90, 30))
-            self.assertEqual(geometry(percent), (294, y, 24, 30))
+            self.assertEqual(geometry(counts), (290, y, 48, 30))
+            self.assertEqual(OBJECTS[counts].get("value"), "COUNTS")
             self.assertEqual(geometry(f"Btn_CalSet{key}"), (340, y, 110, 30))
             self.assertEqual(geometry(f"Label_BtnSet{key}"), (0, 0, 110, 30))
+            number = OBJECTS[f"Num_Cal{key}"]
+            self.assertEqual(number.get("max_value"), "4095")
+            self.assertEqual(number.get("format"), "%4d")
+            self.assertEqual(number.get("number_of_decimals"), "0")
+            self.assertLessEqual(4 * preview.font_cell(FONTS[number.get("font_attributes")])[0],
+                                 int(number.get("width")))
         self.assertEqual(geometry("Label_CalBulkHeadland"), (20, 310, 220, 30))
         self.assertEqual(OBJECTS["Label_CalBulkHeadland"].get("value"), "BULK FILL HEADLAND")
         self.assertEqual(OBJECTS["Label_CalBulkHeadland"].get("font_attributes"), "Fit12x16_black")

@@ -43,6 +43,7 @@ const char* UNFOLD_INSTRUCTIONS[UNFOLD_STEPS] = {
 static ui::ActionSelection selection;
 static std::mutex selectionMutex;
 static bool vtConnected = false;
+static bool liftSolenoidsEnabled = true;
 
 // ─── PRIVATE HELPER FUNCTIONS ────────────────────────────────────────────────
 
@@ -126,6 +127,7 @@ esp_err_t fold_sequence_init()
         std::lock_guard<std::mutex> lock(selectionMutex);
         selection.clear();
         vtConnected = false;
+        liftSolenoidsEnabled = true;
     }
     mcp23017_output_init();
 
@@ -231,11 +233,25 @@ static esp_err_t replace_selection_locked(const ui::ActionSelection &next)
     if (ESP_OK != result) return result;
     if (next.active_index())
     {
+        const auto function = next.function();
+        if ((hydraulic::Function::LimitedLift != function) &&
+            (hydraulic::Function::FullLift != function))
+        {
+            liftSolenoidsEnabled = true;
+        }
         bool states[SOLENOID_COUNT] = {};
-        const uint32_t outputs = next.outputs();
+        uint32_t outputs = next.outputs();
+        if (!liftSolenoidsEnabled)
+        {
+            outputs &= ~(hydraulic::solenoid(2) | hydraulic::solenoid(4));
+        }
         for (unsigned i = 0; i < SOLENOID_COUNT; ++i) states[i] = (outputs & (uint32_t{1} << i)) != 0;
         result = apply_solenoid_states(states);
         if (ESP_OK == result) selection = next;
+    }
+    else
+    {
+        liftSolenoidsEnabled = true;
     }
     return result;
 }
@@ -285,6 +301,45 @@ esp_err_t fold_sequence_set_vt_connected(bool connected)
     return replace_selection_locked(empty);
 }
 
+void fold_sequence_prepare_lift_solenoids(bool enabled)
+{
+    std::lock_guard<std::mutex> lock(selectionMutex);
+    liftSolenoidsEnabled = enabled;
+}
+
+esp_err_t fold_sequence_set_lift_solenoids_enabled(bool enabled)
+{
+    std::lock_guard<std::mutex> lock(selectionMutex);
+    liftSolenoidsEnabled = enabled;
+    const auto function = selection.function();
+    if ((hydraulic::Function::LimitedLift != function) &&
+        (hydraulic::Function::FullLift != function))
+    {
+        return ESP_OK;
+    }
+
+    if (!vtConnected || mcp23017_output_health().has_fault())
+    {
+        selection.clear();
+        const esp_err_t result = write_selection_locked();
+        return ESP_OK == result ? ESP_ERR_INVALID_STATE : result;
+    }
+
+    bool states[SOLENOID_COUNT] = {};
+    std::uint32_t outputs = selection.outputs();
+    if (!liftSolenoidsEnabled)
+    {
+        outputs &= ~(hydraulic::solenoid(2) | hydraulic::solenoid(4));
+    }
+    for (unsigned i = 0; i < SOLENOID_COUNT; ++i)
+    {
+        states[i] = (outputs & (std::uint32_t{1} << i)) != 0;
+    }
+    const esp_err_t result = apply_solenoid_states(states);
+    if (ESP_OK != result) selection.clear();
+    return result;
+}
+
 esp_err_t fold_sequence_activate_fold_action(uint8_t actionIndex)
 {
     return press_action(ui::ActionGroup::Fold, actionIndex);
@@ -312,7 +367,14 @@ esp_err_t fold_sequence_apply_current_step()
     }
     if (!selection.active_index()) return ESP_OK;
     bool states[SOLENOID_COUNT] = {};
-    const uint32_t outputs = selection.outputs();
+    std::uint32_t outputs = selection.outputs();
+    const auto function = selection.function();
+    if (!liftSolenoidsEnabled &&
+        ((hydraulic::Function::LimitedLift == function) ||
+         (hydraulic::Function::FullLift == function)))
+    {
+        outputs &= ~(hydraulic::solenoid(2) | hydraulic::solenoid(4));
+    }
     for (unsigned i = 0; i < SOLENOID_COUNT; ++i) states[i] = (outputs & (uint32_t{1} << i)) != 0;
     const esp_err_t result = apply_solenoid_states(states);
     if (ESP_OK != result) selection.clear();

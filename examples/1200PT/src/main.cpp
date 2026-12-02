@@ -12,6 +12,7 @@
 #include "console_logger.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "driver/adc.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_log.h"
@@ -21,6 +22,7 @@
 
 #include "objectPoolObjects.h"
 #include "calibration_settings.h"
+#include "frame_height_sensor.h"
 #include "ui_state.h"
 #include "lockout_feedback.h"
 #include "fold_sequence.h"
@@ -68,11 +70,13 @@ enum class ActiveScreen
 static ActiveScreen currentScreen = ActiveScreen::RUN;
 static std::recursive_mutex hydraulicUiMutex;
 static std::atomic<bool> hydraulicActuationInhibited{true};
+static frame_sensor::FaultLockout frameSensorLockout;
 static bool hardwareStartupReportPrinted = false;
 
 static bool hydraulic_actuation_inhibited()
 {
-    return hydraulicActuationInhibited.load() || mcp23017_output_health().has_fault();
+    return hydraulicActuationInhibited.load() || mcp23017_output_health().has_fault() ||
+           frameSensorLockout.is_latched();
 }
 
 static void log_hardware_startup_report(bool canStarted)
@@ -104,7 +108,10 @@ static ui::LockoutFeedback lockoutFeedback;
 static std::mutex uiMutex;
 
 // ─── CALIBRATION STATE ───────────────────────────────────────────────────────────────
-static std::atomic<uint32_t> calPosition{50};
+static std::atomic<std::uint16_t> frameHeightRawCount{0};
+static std::atomic<int64_t> frameHeightSampleTimeUs{0};
+static std::atomic<bool> frameSensorFaultNoticePending{false};
+static frame_sensor::LiftCutoff liftCutoff;
 static calibration::Points calibrationPoints;
 static nvs_handle_t calibrationNvsHandle = 0;
 static bool calibrationNvsReady = false;
@@ -121,6 +128,7 @@ void handle_button_event(const isobus::VirtualTerminalClient::VTKeyEvent &event)
 bool bulk_fill_headland_enabled();
 void handle_unfold_action_button(uint8_t actionIndex);
 void handle_fold_action_button(uint8_t actionIndex);
+static bool frame_sensor_sample_ready();
 
 static void initialize_calibration_storage()
 {
@@ -147,8 +155,8 @@ static void initialize_calibration_storage()
     }
 
     calibrationNvsReady = true;
-    calibrationPoints = calibration::load_points([](const char *key, std::uint8_t &value) {
-        return ESP_OK == nvs_get_u8(calibrationNvsHandle, key, &value);
+    calibrationPoints = calibration::load_points([](const char *key, std::uint16_t &value) {
+        return ESP_OK == nvs_get_u16(calibrationNvsHandle, key, &value);
     });
     bulkFillHeadland.store(calibration::load_bulk_fill_headland([](const char *key, std::uint8_t &value) {
         return ESP_OK == nvs_get_u8(calibrationNvsHandle, key, &value);
@@ -158,6 +166,11 @@ static void initialize_calibration_storage()
 static void set_calibration_status(const char *message, bool transient)
 {
     std::lock_guard<std::mutex> lock(calStatusMutex);
+    if (frameSensorLockout.is_latched())
+    {
+        message = "LOCKED: FRAME SENSOR FAULT";
+        transient = false;
+    }
     calStatusClearAtUs = transient ? esp_timer_get_time() + 3000000 : 0;
     if (virtualTerminalClient != nullptr)
     {
@@ -165,14 +178,15 @@ static void set_calibration_status(const char *message, bool transient)
     }
 }
 
-static bool persist_calibration_value(const char *key, uint32_t value, uint32_t previousValue)
+static bool persist_calibration_value(const char *key, std::uint16_t value,
+                                      std::uint16_t previousValue, bool previousSet)
 {
     if (!calibrationNvsReady)
     {
         return false;
     }
 
-    esp_err_t result = nvs_set_u8(calibrationNvsHandle, key, static_cast<uint8_t>(value));
+    esp_err_t result = nvs_set_u16(calibrationNvsHandle, key, value);
     if (ESP_OK != result)
     {
         ESP_LOGE("ISO1200PT", "Failed to stage calibration %s: %s", key, esp_err_to_name(result));
@@ -182,7 +196,10 @@ static bool persist_calibration_value(const char *key, uint32_t value, uint32_t 
     if (ESP_OK != result)
     {
         ESP_LOGE("ISO1200PT", "Failed to save calibration %s: %s", key, esp_err_to_name(result));
-        if (ESP_OK == nvs_set_u8(calibrationNvsHandle, key, static_cast<uint8_t>(previousValue)))
+        const esp_err_t rollbackResult = previousSet
+            ? nvs_set_u16(calibrationNvsHandle, key, previousValue)
+            : nvs_erase_key(calibrationNvsHandle, key);
+        if (ESP_OK == rollbackResult)
         {
             nvs_commit(calibrationNvsHandle);
         }
@@ -191,28 +208,25 @@ static bool persist_calibration_value(const char *key, uint32_t value, uint32_t 
     return true;
 }
 
-static void save_calibration_point(calibration::Point point, uint16_t objectId, uint32_t newValue)
+static void save_calibration_point(calibration::Point point, uint16_t objectId, std::uint16_t newValue)
 {
     calibration::SaveResult result;
     {
         std::lock_guard<std::mutex> lock(calibrationMutex);
-        const std::uint8_t previousValue = calibration::value(calibrationPoints, point);
+        const std::uint16_t previousValue = calibration::value(calibrationPoints, point);
+        const bool previousSet = calibration::is_set(calibrationPoints, point);
         result = calibration::save_point(
-            point,
-            static_cast<std::uint8_t>(newValue),
+            point, newValue,
             calibrationPoints,
-            [previousValue](const char *key, std::uint8_t value) {
-                return persist_calibration_value(key, value, previousValue);
+            [previousValue, previousSet](const char *key, std::uint16_t value) {
+                return persist_calibration_value(key, value, previousValue, previousSet);
             }
         );
     }
 
     if (calibration::SaveResult::InvalidOrder == result)
     {
-        const char *message = (calibration::Point::StartPlant == point)
-            ? "START PLANT MUST BE >= STOP PLANT"
-            : "STOP PLANT MUST BE <= START PLANT";
-        set_calibration_status(message, true);
+        set_calibration_status("INVALID PLANT MARK ORDER", true);
         return;
     }
     if (calibration::SaveResult::Saved != result)
@@ -225,6 +239,16 @@ static void save_calibration_point(calibration::Point point, uint16_t objectId, 
         virtualTerminalUpdateHelper->set_numeric_value(objectId, newValue);
     }
     set_calibration_status("STATUS: OK - NO ACTIVE FAULTS", false);
+}
+
+static void save_current_calibration_point(calibration::Point point, std::uint16_t objectId)
+{
+    if (!frame_sensor_sample_ready())
+    {
+        set_calibration_status("FRAME SENSOR NOT READY", true);
+        return;
+    }
+    save_calibration_point(point, objectId, frameHeightRawCount.load());
 }
 
 // ─── DISPLAY UPDATE FUNCTION ──────────────────────────────────────────────────────────
@@ -274,7 +298,7 @@ void update_display_values()
         fanVacStatus.vacPressureTarget
     );
 
-    // Update fold step display if sequence active
+    // Update fold step display if sequence active.
     if (fold_sequence_get_state() == SequenceState::FOLD_ACTIVE)
     {
         uint8_t step = fold_sequence_get_active_action();
@@ -282,9 +306,6 @@ void update_display_values()
             VarNum_FoldStep,
             step
         );
-        const uint32_t position = 15 + ((step * 80) / FOLD_STEPS);
-        calPosition.store(position);
-        virtualTerminalUpdateHelper->set_numeric_value(VarNum_CalPosition, position);
     }
     else if (fold_sequence_get_state() == SequenceState::UNFOLD_ACTIVE)
     {
@@ -293,31 +314,15 @@ void update_display_values()
             VarNum_UnfoldStep,
             step
         );
-        const uint32_t position = 95 - ((step * 80) / UNFOLD_STEPS);
-        calPosition.store(position);
-        virtualTerminalUpdateHelper->set_numeric_value(VarNum_CalPosition, position);
     }
+    virtualTerminalUpdateHelper->set_numeric_value(
+        VarNum_CalPosition,
+        frameHeightRawCount.load()
+    );
 
     if (virtualTerminalClient != nullptr)
     {
-        const char *stateStr = "MID RANGE";
-        const uint32_t position = calPosition.load();
-        uint8_t fullRaise = calibration::FULL_RAISE_DEFAULT;
-        uint8_t startPlant = calibration::START_PLANT_DEFAULT;
-        {
-            std::lock_guard<std::mutex> lock(calibrationMutex);
-            fullRaise = calibrationPoints.fullRaise;
-            startPlant = calibrationPoints.startPlant;
-        }
-        if (position + 5 >= fullRaise)
-        {
-            stateStr = "TRANSPORT RANGE";
-        }
-        else if (position <= startPlant + 5)
-        {
-            stateStr = "PLANT RANGE";
-        }
-        virtualTerminalClient->send_change_string_value(VarStr_CalPositionState, stateStr);
+        virtualTerminalClient->send_change_string_value(VarStr_CalPositionState, "LIVE COUNTS");
     }
 }
 
@@ -612,10 +617,226 @@ static void update_lockout_feedback()
     if (update.restoreFold) restore_lockout_text(ui::ActionGroup::Fold);
 }
 
+static bool frame_sensor_sample_ready()
+{
+    const int64_t sampledAt = frameHeightSampleTimeUs.load();
+    const int64_t age = esp_timer_get_time() - sampledAt;
+    return sampledAt > 0 && age >= 0 && age < frame_sensor::SAMPLE_STALE_US &&
+           frame_sensor::reading_is_valid(frameHeightRawCount.load());
+}
+
+static void show_frame_sensor_lock()
+{
+    if (virtualTerminalClient == nullptr) return;
+    virtualTerminalClient->send_change_string_value(
+        VarStr_UnfoldInstruction, "LOCKED: FRAME SENSOR FAULT");
+    virtualTerminalClient->send_change_string_value(
+        VarStr_FoldInstruction, "LOCKED: FRAME SENSOR FAULT");
+    set_calibration_status("LOCKED: FRAME SENSOR FAULT", false);
+}
+
+static void trip_frame_sensor_fault()
+{
+    frameSensorLockout.latch();
+    frameSensorFaultNoticePending.store(true);
+    {
+        std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
+        liftCutoff.disarm();
+        fold_sequence_prepare_lift_solenoids(true);
+        const esp_err_t result = fold_sequence_safety_clear();
+        if (ESP_OK != result)
+        {
+            ESP_LOGE("ISO1200PT", "Failed to clear outputs for frame sensor fault: %s",
+                     esp_err_to_name(result));
+        }
+    }
+    ESP_LOGE("ISO1200PT", "Frame sensor fault: hydraulic outputs cleared and lift lockout latched.");
+}
+
+static void frame_height_sensor_task(void *)
+{
+    constexpr adc1_channel_t FRAME_HEIGHT_ADC_CHANNEL = ADC1_CHANNEL_4; // GPIO32
+    const esp_err_t widthResult = adc1_config_width(ADC_WIDTH_BIT_12);
+    const esp_err_t attenuationResult =
+        adc1_config_channel_atten(FRAME_HEIGHT_ADC_CHANNEL, ADC_ATTEN_DB_11);
+    if ((ESP_OK != widthResult) || (ESP_OK != attenuationResult))
+    {
+        ESP_LOGE("ISO1200PT", "Could not configure frame sensor ADC: width=%s attenuation=%s",
+                 esp_err_to_name(widthResult), esp_err_to_name(attenuationResult));
+        trip_frame_sensor_fault();
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    TickType_t lastWakeTime = xTaskGetTickCount();
+    frame_sensor::FaultMonitor faultMonitor;
+    bool adcErrorLogged = false;
+    while (true)
+    {
+        std::uint32_t total = 0;
+        bool sampleSucceeded = true;
+        for (unsigned sample = 0; sample < 64; ++sample)
+        {
+            const int raw = adc1_get_raw(FRAME_HEIGHT_ADC_CHANNEL);
+            if (raw < 0)
+            {
+                sampleSucceeded = false;
+                break;
+            }
+            total += static_cast<std::uint32_t>(raw);
+        }
+
+        const int64_t nowUs = esp_timer_get_time();
+        if (sampleSucceeded)
+        {
+            adcErrorLogged = false;
+            const auto count = static_cast<std::uint16_t>((total + 32) / 64);
+            frameHeightRawCount.store(count);
+            frameHeightSampleTimeUs.store(nowUs);
+            if (faultMonitor.observe_sample(count, nowUs, frameSensorLockout.is_latched()))
+            {
+                trip_frame_sensor_fault();
+            }
+            frameSensorLockout.set_recovery_ready(faultMonitor.recovery_is_ready());
+
+            if (frame_sensor::reading_is_valid(count))
+            {
+                if (!frameSensorLockout.is_latched())
+                {
+                    std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
+                    const auto selection = fold_sequence_selection();
+                    const auto function = selection.function();
+                    const bool liftActive =
+                        hydraulic::Function::LimitedLift == function ||
+                        hydraulic::Function::FullLift == function;
+                    if (liftActive && liftCutoff.update(count))
+                    {
+                        const esp_err_t result =
+                            fold_sequence_set_lift_solenoids_enabled(
+                                liftCutoff.are_solenoids_enabled());
+                        if (ESP_OK != result)
+                        {
+                            ESP_LOGE("ISO1200PT", "Frame lift cutoff output update failed: %s",
+                                     esp_err_to_name(result));
+                        }
+                    }
+                    else if (!liftActive && liftCutoff.is_armed())
+                    {
+                        liftCutoff.disarm();
+                        fold_sequence_prepare_lift_solenoids(true);
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (!adcErrorLogged)
+            {
+                ESP_LOGE("ISO1200PT", "Frame sensor ADC read failed.");
+                adcErrorLogged = true;
+            }
+            faultMonitor.observe_sample_failure();
+            frameSensorLockout.set_recovery_ready(false);
+        }
+
+        const int64_t lastSampleUs = frameHeightSampleTimeUs.load();
+        if (faultMonitor.observe_staleness(
+                nowUs, lastSampleUs, frameSensorLockout.is_latched()))
+        {
+            trip_frame_sensor_fault();
+        }
+        frameSensorLockout.set_recovery_ready(faultMonitor.recovery_is_ready());
+
+        vTaskDelayUntil(&lastWakeTime, pdMS_TO_TICKS(20));
+    }
+}
+
+static bool recover_frame_sensor_lockout()
+{
+    if (!frameSensorLockout.is_latched()) return true;
+    if (!frameSensorLockout.operator_press(frame_sensor_sample_ready()))
+    {
+        show_frame_sensor_lock();
+        return false;
+    }
+
+    frameSensorFaultNoticePending.store(false);
+    set_calibration_status("STATUS: OK - NO ACTIVE FAULTS", false);
+    restore_lockout_text(ui::ActionGroup::Unfold);
+    restore_lockout_text(ui::ActionGroup::Fold);
+    return true;
+}
+
+static void refuse_lift_arm(ui::ActionGroup group, const char *message)
+{
+    const auto before = fold_sequence_selection();
+    const esp_err_t result = fold_sequence_safety_clear();
+    if (ESP_OK != result)
+    {
+        ESP_LOGE("ISO1200PT", "Failed to clear outputs after refusing lift: %s",
+                 esp_err_to_name(result));
+    }
+    liftCutoff.disarm();
+    fold_sequence_prepare_lift_solenoids(true);
+    apply_action_changes(before, fold_sequence_selection());
+    sync_action_buttons(ui::ActionGroup::Unfold);
+    sync_action_buttons(ui::ActionGroup::Fold);
+    if (virtualTerminalClient != nullptr)
+    {
+        const char *instruction = message;
+        if (std::string(message) == "CAL FIRST: SET FULL RAISE AND STOP PLANT")
+        {
+            instruction = "CAL FIRST: SET FULL + STOP";
+        }
+        virtualTerminalClient->send_change_string_value(
+            group == ui::ActionGroup::Unfold ? VarStr_UnfoldInstruction : VarStr_FoldInstruction,
+            instruction);
+    }
+    set_calibration_status(message, true);
+}
+
+static bool prepare_lift_arm(ui::ActionGroup group, calibration::Point limitPoint)
+{
+    calibration::Points points;
+    {
+        std::lock_guard<std::mutex> lock(calibrationMutex);
+        points = calibrationPoints;
+    }
+
+    calibration::Direction direction = calibration::Direction::Up;
+    if (!calibration::determine_direction(points, direction))
+    {
+        refuse_lift_arm(group, "CAL FIRST: SET FULL RAISE AND STOP PLANT");
+        return false;
+    }
+    if (!calibration::is_set(points, limitPoint))
+    {
+        refuse_lift_arm(group, limitPoint == calibration::Point::LimitedRaise
+            ? "CAL FIRST: SET LIMITED RAISE"
+            : "CAL FIRST: SET FULL RAISE");
+        return false;
+    }
+    if (!frame_sensor_sample_ready())
+    {
+        refuse_lift_arm(group, "LOCKED: FRAME SENSOR FAULT");
+        return false;
+    }
+
+    const std::uint16_t limit = calibration::value(points, limitPoint);
+    if (!liftCutoff.arm(direction, limit, frameHeightRawCount.load()))
+    {
+        refuse_lift_arm(group, "LOCKED: FRAME SENSOR FAULT");
+        return false;
+    }
+    fold_sequence_prepare_lift_solenoids(liftCutoff.are_solenoids_enabled());
+    return true;
+}
+
 void handle_unfold_action_button(uint8_t actionIndex)
 {
     std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
     if (actionIndex < 1 || actionIndex > 6) return;
+    if (!recover_frame_sensor_lockout()) return;
     if (hydraulic_actuation_inhibited())
     {
         show_blocked_press(ui::ActionGroup::Unfold);
@@ -623,6 +844,11 @@ void handle_unfold_action_button(uint8_t actionIndex)
     }
 
     if (!virtualTerminalClient || !virtualTerminalClient->get_is_connected()) return;
+    if ((6 == actionIndex) &&
+        !prepare_lift_arm(ui::ActionGroup::Unfold, calibration::Point::LimitedRaise))
+    {
+        return;
+    }
     const auto before = fold_sequence_selection();
     const esp_err_t result = fold_sequence_activate_unfold_action(actionIndex);
     apply_action_changes(before, fold_sequence_selection());
@@ -643,6 +869,7 @@ void handle_fold_action_button(uint8_t actionIndex)
 {
     std::lock_guard<std::recursive_mutex> lock(hydraulicUiMutex);
     if (actionIndex < 1 || actionIndex > 6) return;
+    if (!recover_frame_sensor_lockout()) return;
     if (hydraulic_actuation_inhibited())
     {
         show_blocked_press(ui::ActionGroup::Fold);
@@ -650,6 +877,11 @@ void handle_fold_action_button(uint8_t actionIndex)
     }
 
     if (!virtualTerminalClient || !virtualTerminalClient->get_is_connected()) return;
+    if ((1 == actionIndex) &&
+        !prepare_lift_arm(ui::ActionGroup::Fold, calibration::Point::FullRaise))
+    {
+        return;
+    }
     const auto before = fold_sequence_selection();
     const esp_err_t result = fold_sequence_activate_fold_action(actionIndex);
     apply_action_changes(before, fold_sequence_selection());
@@ -955,34 +1187,30 @@ void handle_button_event(
 
         // ── CALIBRATION BUTTONS ───────────────────────────────────────────────
         case Button_CalSetFullRaise:
-            save_calibration_point(
+            save_current_calibration_point(
                 calibration::Point::FullRaise,
-                VarNum_CalFullRaise,
-                calPosition.load()
+                VarNum_CalFullRaise
             );
             break;
 
         case Button_CalSetLimitedRaise:
-            save_calibration_point(
+            save_current_calibration_point(
                 calibration::Point::LimitedRaise,
-                VarNum_CalLimitedRaise,
-                calPosition.load()
+                VarNum_CalLimitedRaise
             );
             break;
 
         case Button_CalSetStartPlant:
-            save_calibration_point(
+            save_current_calibration_point(
                 calibration::Point::StartPlant,
-                VarNum_CalStartPlant,
-                calPosition.load()
+                VarNum_CalStartPlant
             );
             break;
 
         case Button_CalSetStopPlant:
-            save_calibration_point(
+            save_current_calibration_point(
                 calibration::Point::StopPlant,
-                VarNum_CalStopPlant,
-                calPosition.load()
+                VarNum_CalStopPlant
             );
             break;
 
@@ -1010,6 +1238,14 @@ extern "C" void app_main()
     {
         ESP_LOGE("ISO1200PT", "MCP23017 output setup failed; hydraulic output lockout is active.");
     }
+    const BaseType_t frameTaskResult = xTaskCreate(
+        frame_height_sensor_task, "frame_height", 4096, nullptr, 8, nullptr);
+    if (pdPASS != frameTaskResult)
+    {
+        ESP_LOGE("ISO1200PT", "Could not start frame sensor task.");
+        trip_frame_sensor_fault();
+    }
+
     gpio_config_t sBinGpioConfig = {};
     sBinGpioConfig.pin_bit_mask = (1ULL << PIN_SBIN_SENSOR);
     sBinGpioConfig.mode = GPIO_MODE_INPUT;
@@ -1187,7 +1423,8 @@ extern "C" void app_main()
     virtualTerminalUpdateHelper->add_tracked_numeric_value(VarNum_FanRPMActual,      0);
     virtualTerminalUpdateHelper->add_tracked_numeric_value(VarNum_VacTarget,         VAC_PRESSURE_DEFAULT);
     virtualTerminalUpdateHelper->add_tracked_numeric_value(VarNum_VacActual,         0);
-    virtualTerminalUpdateHelper->add_tracked_numeric_value(VarNum_CalPosition,       calPosition.load());
+    virtualTerminalUpdateHelper->add_tracked_numeric_value(
+        VarNum_CalPosition, frameHeightRawCount.load());
     {
         std::lock_guard<std::mutex> lock(calibrationMutex);
         virtualTerminalUpdateHelper->add_tracked_numeric_value(VarNum_CalFullRaise,      calibrationPoints.fullRaise);
@@ -1216,6 +1453,7 @@ extern "C" void app_main()
         {
             set_hydraulic_vt_connection(true);
             sync_all_buttons();
+            if (frameSensorLockout.is_latched()) show_frame_sensor_lock();
         }
         else if (!vtConnected && wasVtConnected)
         {
@@ -1231,6 +1469,12 @@ extern "C" void app_main()
             clear_hydraulics_for_safety();
         }
         update_lockout_feedback();
+        if (frameSensorFaultNoticePending.exchange(false))
+        {
+            sync_action_buttons(ui::ActionGroup::Unfold);
+            sync_action_buttons(ui::ActionGroup::Fold);
+            show_frame_sensor_lock();
+        }
         update_display_values();
 
         vTaskDelay(pdMS_TO_TICKS(PID_UPDATE_INTERVAL));

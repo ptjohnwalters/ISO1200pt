@@ -15,6 +15,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(
   unit_tests
   calibration_settings_tests.cpp
+  frame_height_sensor_tests.cpp
   ui_state_tests.cpp
   lockout_feedback_tests.cpp
   mcp23017_output_safety_tests.cpp)
