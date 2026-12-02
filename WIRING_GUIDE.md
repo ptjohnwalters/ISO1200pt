@@ -29,7 +29,7 @@ For the first bring-up, power both MCP23017 chips from **3.3 V**. The MCP23017 s
 
 Tie each MCP23017 RESET pin high to its 3.3 V supply. **Do not leave RESET floating.** The firmware probes both addresses during startup and reports whether each chip was found.
 
-Fold, unfold and plant hydraulic actuation is inhibited only by an MCP23017 output-board fault. Fan or vacuum power state, sensor readings and faults do not gate hydraulic outputs.
+Fold, unfold and plant hydraulic actuation is inhibited by an MCP23017 output-board fault or a latched frame-height sensor fault. A frame sensor fault clears all hydraulic outputs and selections. Fan or vacuum power state and faults do not gate hydraulic outputs.
 
 ## 3. Relay boards and solenoid channel map
 
@@ -77,7 +77,7 @@ For the bench relay test, use a separate **5 V supply rated for at least 3 A**, 
 
 For later coil tests, install a flyback diode across every 12 V coil, fuse the 12 V supply, and use a common ground. Add a 10 kΩ bias resistor to every relay input so it stays off during boot or a crash: use pull-downs for active-HIGH inputs, or pull-ups for active-LOW inputs.
 
-## 4. Fan, vacuum and sensor pins
+## 4. Fan, vacuum and frame-height sensor
 
 | Function | ESP32 pin | Firmware configuration |
 | --- | --- | --- |
@@ -86,6 +86,21 @@ For later coil tests, install a flyback diode across every 12 V coil, fuse the 1
 | Fan RPM pulse input | GPIO34 | Input with rising-edge interrupt |
 | Vacuum pressure input | GPIO35 | ADC1 channel 7; 12-bit read |
 | S-bin sensor input | GPIO36 | Digital input |
+| Frame-height potentiometer wiper | GPIO32 | ADC1 channel 4; 12-bit raw count |
+
+Use the confirmed **5 kΩ potentiometer** as the frame-height sensor: power its
+ends from 3.3 V and ground, and connect the wiper to GPIO32 through a **1 kΩ
+series resistor**. Install a **0.1 µF capacitor from GPIO32 to ground** and a
+**100 kΩ pull-down from GPIO32 to ground**. Keep the sensor ground common with
+the ESP32. The firmware averages 64 raw 12-bit ADC samples in a dedicated task
+every 20 ms; the display and saved calibration values are raw counts from 0 to
+4095. No conversion to voltage, distance, or percentage is used.
+
+The frame input is treated as faulty below 164 or above 3931 counts when that
+condition persists for 200 ms, or when no fresh sample arrives for 200 ms.
+Faults clear all outputs and latch a lockout. A valid reading must persist for
+1 second, then the operator must press an action button to clear the lockout;
+the previous action never resumes automatically.
 
 GPIO34, GPIO35 and GPIO36 are input-only ESP32 pins and have no usable internal pull-up or pull-down. The fan RPM input needs an **external 10 kΩ pull-up to 3.3 V**; its firmware configuration does not enable an internal pull-up. Keep the vacuum pressure signal at or below **3.3 V** at GPIO35; use a suitable divider if the sensor can output 5 V. GPIO36 is configured as an input with no internal pulls. The required external bias for the S-bin signal depends on the sensor output; the firmware does not specify a pull resistor.
 
@@ -104,5 +119,5 @@ GPIO34, GPIO35 and GPIO36 are input-only ESP32 pins and have no usable internal 
 3. **Add relay boards without solenoids:** Set HIGH trigger, use the separate 5 V supply with common ground, and test one input at a time with a 3.3 V jumper. Leave unused inputs tied to GND.
 4. **Test solenoids on a fused bench supply:** Add the required flyback diodes and connect one coil at a time only after relay polarity is confirmed.
 5. **Check PWM outputs:** Verify GPIO25 and GPIO26 frequency and duty on the bench before connecting valve drivers.
-6. **Connect and verify sensors:** Keep GPIO35 within 3.3 V; provide the GPIO34 external 10 kΩ pull-up and confirm the S-bin sensor's output and biasing.
+6. **Connect and verify sensors:** Keep GPIO35 within 3.3 V; provide the GPIO34 external 10 kΩ pull-up; confirm the S-bin sensor's output and biasing; and verify the frame potentiometer's 0–4095 raw count changes monotonically over its travel.
 7. **Hydraulic pressure last:** Do not apply pressure until the electrical checks and mechanical safety review are complete.

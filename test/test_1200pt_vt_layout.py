@@ -18,14 +18,18 @@ POOL_HEADER = (REPOSITORY_ROOT / "examples/1200PT/include/objectPoolObjects.h").
 
 # Strings written at runtime by examples/1200PT/src/main.cpp and fold_sequence.cpp.
 RUNTIME_STRINGS = {
-    "Str_CalPositionState": ["MID RANGE", "TRANSPORT RANGE", "PLANT RANGE"],
+    "Str_CalPositionState": ["RAW COUNTS", "SENSOR FAULT"],
     "Str_CalFaultMessage": ["STATUS: OK - NO ACTIVE FAULTS", "CALIBRATION SAVE FAILED",
-                            "START PLANT MUST BE >= STOP PLANT", "STOP PLANT MUST BE <= START PLANT"],
+                            "START/STOP COUNTS OUT OF ORDER", "LOCKED: FRAME SENSOR FAULT"],
     "Str_MarkerDetail": ["OFF", "LEFT", "RIGHT", "LEFT + RIGHT", "AUTO"],
     "Str_FoldInstruction": ["SEQUENCE COMPLETE", "SELECT FOLD OR UNFOLD", "HYDRAULICS SAFE - IDLE",
-                            "LOCKED: OUTPUT BOARD MISSING"],
+                            "LOCKED: OUTPUT BOARD MISSING", "LOCKED: FRAME SENSOR FAULT",
+                            "CAL FIRST: SET FULL/STOP", "CAL FIRST: CHECK FULL/STOP",
+                            "CAL FIRST: SET LIMITED", "CAL FIRST: CHECK LIFT MARK"],
     "Str_UnfoldInstruction": ["SEQUENCE COMPLETE", "SELECT FOLD OR UNFOLD", "HYDRAULICS SAFE - IDLE",
-                              "LOCKED: OUTPUT BOARD MISSING"],
+                              "LOCKED: OUTPUT BOARD MISSING", "LOCKED: FRAME SENSOR FAULT",
+                              "CAL FIRST: SET FULL/STOP", "CAL FIRST: CHECK FULL/STOP",
+                              "CAL FIRST: SET LIMITED", "CAL FIRST: CHECK LIFT MARK"],
     "Str_FoldLockReason": [" ", "REASON: OUTPUT BOARD"],
     "Str_UnfoldLockReason": [" ", "REASON: OUTPUT BOARD"],
     "Str_CalBulkHeadland": ["ON", "OFF"],
@@ -240,16 +244,29 @@ class VtLayoutTests(unittest.TestCase):
         self.assertEqual(geometry("Label_CalTitle"), (20, 79, 240, 20))
         self.assertEqual(geometry("Label_FramePos"), (20, 105, 190, 26))
         self.assertEqual(geometry("Num_CalPosition"), (214, 101, 70, 32))
-        self.assertEqual(geometry("Label_CalPercent"), (288, 105, 24, 26))
-        rows = (("FullRaise", "black", 150, "Label_CalFullRaisePercent"),
-                ("LimitedRaise", "green", 190, "Label_CalLimitedPercent"),
-                ("StartPlant", "teal", 230, "Label_CalStartPlantPercent"),
-                ("StopPlant", "olive", 270, "Label_CalStopPlantPercent"))
-        for key, colour, y, percent in rows:
+        self.assertEqual(geometry("Label_CalCounts"), (288, 105, 24, 26))
+        self.assertEqual(OBJECTS["Label_CalCounts"].get("value"), "cnt")
+        self.assertEqual(OBJECTS["Label_CalCounts"].get("font_attributes"), "Fit8x12_black")
+        live_number = OBJECTS["Num_CalPosition"]
+        self.assertEqual(live_number.get("max_value"), "4095")
+        self.assertEqual(live_number.get("format"), "%4d")
+        self.assertEqual(live_number.get("font_attributes"), "Fit12x16_black")
+        self.assertGreaterEqual(int(live_number.get("width")), 4 * 12)
+        rows = (("FullRaise", "black", 150, "Label_CalFullRaiseCounts"),
+                ("LimitedRaise", "green", 190, "Label_CalLimitedCounts"),
+                ("StartPlant", "teal", 230, "Label_CalStartPlantCounts"),
+                ("StopPlant", "olive", 270, "Label_CalStopPlantCounts"))
+        for key, colour, y, counts in rows:
             self.assertEqual(geometry(f"Label_Cal{key}"), (20, y, 170, 30))
             self.assertEqual(OBJECTS[f"Label_Cal{key}"].get("font_attributes"), f"Fit12x16_{colour}")
             self.assertEqual(geometry(f"Num_Cal{key}"), (200, y, 90, 30))
-            self.assertEqual(geometry(percent), (294, y, 24, 30))
+            self.assertEqual(OBJECTS[f"Num_Cal{key}"].get("max_value"), "4095")
+            self.assertEqual(OBJECTS[f"Num_Cal{key}"].get("format"), "%4d")
+            self.assertEqual(OBJECTS[f"Num_Cal{key}"].get("font_attributes"), "Fit12x16_black")
+            self.assertGreaterEqual(90, 4 * 12)
+            self.assertEqual(geometry(counts), (294, y, 24, 30))
+            self.assertEqual(OBJECTS[counts].get("value"), "cnt")
+            self.assertEqual(OBJECTS[counts].get("font_attributes"), "Fit8x12_black")
             self.assertEqual(geometry(f"Btn_CalSet{key}"), (340, y, 110, 30))
             self.assertEqual(geometry(f"Label_BtnSet{key}"), (0, 0, 110, 30))
         self.assertEqual(geometry("Label_CalBulkHeadland"), (20, 310, 220, 30))

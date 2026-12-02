@@ -240,6 +240,39 @@ void test_fault_while_active()
     CHECK(0 == fold_sequence_selection().active_index());
     CHECK(ESP_OK != press(ui::ActionGroup::Unfold, 6));
 }
+
+void test_lift_cutoff()
+{
+    const auto groupA = mask({1, 3, 7, 12, 15, 16, 17, 18});
+    const auto fullLift = groupA | mask({2, 4});
+
+    CHECK(ESP_OK == fold_sequence_init());
+    CHECK(ESP_OK == fold_sequence_set_vt_connected(true));
+    CHECK(ESP_OK == fold_sequence_set_lift_cutoff(true));
+    CHECK(ESP_OK == press(ui::ActionGroup::Unfold, 6));
+    CHECK(output_mask() == groupA);
+
+    outputHistory.clear();
+    CHECK(ESP_OK == press(ui::ActionGroup::Fold, 1));
+    CHECK(output_mask() == groupA);
+    CHECK(fold_sequence_selection().is_lit(ui::ActionGroup::Fold, 1));
+    for (const auto outputs : outputHistory)
+    {
+        CHECK((outputs & mask({2, 4})) == 0);
+    }
+
+    for (int page = 0; page < 4; ++page)
+    {
+        CHECK(ESP_OK == fold_sequence_cancel());
+        CHECK(output_mask() == groupA);
+        CHECK(fold_sequence_selection().is_lit(ui::ActionGroup::Fold, 1));
+    }
+
+    CHECK(ESP_OK == fold_sequence_set_lift_cutoff(false));
+    CHECK(output_mask() == fullLift);
+    CHECK(ESP_OK == fold_sequence_safety_clear());
+    CHECK(0 == output_mask());
+}
 } // namespace
 
 hardware::OutputBoardHealth &mcp23017_output_health() { return health; }
@@ -273,5 +306,6 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && std::string(argv[1]) == "--dump") dump();
     else if (argc == 2 && std::string(argv[1]) == "--fault") test_fault_while_active();
+    else if (argc == 2 && std::string(argv[1]) == "--cutoff") test_lift_cutoff();
     else test_actions();
 }

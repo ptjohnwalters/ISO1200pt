@@ -12,18 +12,19 @@ enum class Point
     StopPlant
 };
 
-static constexpr std::uint8_t FULL_RAISE_DEFAULT = 95;
-static constexpr std::uint8_t LIMITED_RAISE_DEFAULT = 75;
-static constexpr std::uint8_t START_PLANT_DEFAULT = 15;
-static constexpr std::uint8_t STOP_PLANT_DEFAULT = 0;
-static constexpr std::uint8_t MAX_PERCENT = 100;
+static constexpr std::uint16_t RAW_COUNT_MAX = 4095;
+static constexpr std::uint16_t MIN_LIFT_MARK_SEPARATION = 200;
 
 struct Points
 {
-    std::uint8_t fullRaise = FULL_RAISE_DEFAULT;
-    std::uint8_t limitedRaise = LIMITED_RAISE_DEFAULT;
-    std::uint8_t startPlant = START_PLANT_DEFAULT;
-    std::uint8_t stopPlant = STOP_PLANT_DEFAULT;
+    std::uint16_t fullRaise = 0;
+    std::uint16_t limitedRaise = 0;
+    std::uint16_t startPlant = 0;
+    std::uint16_t stopPlant = 0;
+    bool hasFullRaise = false;
+    bool hasLimitedRaise = false;
+    bool hasStartPlant = false;
+    bool hasStopPlant = false;
 };
 
 inline const char *key(Point point)
@@ -31,18 +32,18 @@ inline const char *key(Point point)
     switch (point)
     {
         case Point::FullRaise:
-            return "full_raise";
+            return "full_raise_cnt";
         case Point::LimitedRaise:
-            return "limited_raise";
+            return "limited_cnt";
         case Point::StartPlant:
-            return "start_plant";
+            return "start_plant_cnt";
         case Point::StopPlant:
-            return "stop_plant";
+            return "stop_plant_cnt";
     }
     return "";
 }
 
-inline std::uint8_t &value(Points &points, Point point)
+inline std::uint16_t &value(Points &points, Point point)
 {
     switch (point)
     {
@@ -58,29 +59,61 @@ inline std::uint8_t &value(Points &points, Point point)
     return points.fullRaise;
 }
 
-template <typename Reader>
-std::uint8_t load_value(Reader read, const char *name, std::uint8_t defaultValue)
+inline bool &is_set(Points &points, Point point)
 {
-    std::uint8_t storedValue = 0;
-    if (!read(name, storedValue) || (storedValue > MAX_PERCENT))
+    switch (point)
     {
-        return defaultValue;
+        case Point::FullRaise:
+            return points.hasFullRaise;
+        case Point::LimitedRaise:
+            return points.hasLimitedRaise;
+        case Point::StartPlant:
+            return points.hasStartPlant;
+        case Point::StopPlant:
+            return points.hasStopPlant;
     }
-    return storedValue;
+    return points.hasFullRaise;
+}
+
+inline bool plant_order_valid(std::uint16_t fullRaise,
+                              std::uint16_t startPlant,
+                              std::uint16_t stopPlant)
+{
+    if (fullRaise == stopPlant) return false;
+    return fullRaise > stopPlant ? stopPlant <= startPlant
+                                 : stopPlant >= startPlant;
+}
+
+template <typename Reader>
+void load_value(Reader read, Point point, std::uint16_t &storedValue, bool &isSet)
+{
+    std::uint16_t candidate = 0;
+    if (!read(key(point), candidate) || (candidate > RAW_COUNT_MAX))
+    {
+        storedValue = 0;
+        isSet = false;
+        return;
+    }
+    storedValue = candidate;
+    isSet = true;
 }
 
 template <typename Reader>
 Points load_points(Reader read)
 {
     Points points;
-    points.fullRaise = load_value(read, key(Point::FullRaise), FULL_RAISE_DEFAULT);
-    points.limitedRaise = load_value(read, key(Point::LimitedRaise), LIMITED_RAISE_DEFAULT);
-    points.startPlant = load_value(read, key(Point::StartPlant), START_PLANT_DEFAULT);
-    points.stopPlant = load_value(read, key(Point::StopPlant), STOP_PLANT_DEFAULT);
-    if (points.stopPlant > points.startPlant)
+    load_value(read, Point::FullRaise, points.fullRaise, points.hasFullRaise);
+    load_value(read, Point::LimitedRaise, points.limitedRaise, points.hasLimitedRaise);
+    load_value(read, Point::StartPlant, points.startPlant, points.hasStartPlant);
+    load_value(read, Point::StopPlant, points.stopPlant, points.hasStopPlant);
+
+    if (points.hasFullRaise && points.hasStartPlant && points.hasStopPlant &&
+        !plant_order_valid(points.fullRaise, points.startPlant, points.stopPlant))
     {
-        points.startPlant = START_PLANT_DEFAULT;
-        points.stopPlant = STOP_PLANT_DEFAULT;
+        points.startPlant = 0;
+        points.stopPlant = 0;
+        points.hasStartPlant = false;
+        points.hasStopPlant = false;
     }
     return points;
 }
@@ -96,29 +129,35 @@ enum class SaveResult
 template <typename Writer>
 SaveResult save_point(Point point, std::uint32_t newValue, Points &points, Writer write)
 {
-    if (newValue > MAX_PERCENT)
+    if (newValue > RAW_COUNT_MAX)
     {
         return SaveResult::InvalidValue;
     }
-    if ((Point::StartPlant == point) && (newValue < points.stopPlant))
+
+    if (Point::StartPlant == point && points.hasFullRaise && points.hasStopPlant &&
+        !plant_order_valid(points.fullRaise,
+                           static_cast<std::uint16_t>(newValue),
+                           points.stopPlant))
     {
         return SaveResult::InvalidOrder;
     }
-    if ((Point::StopPlant == point) && (newValue > points.startPlant))
+    if (Point::StopPlant == point && points.hasFullRaise && points.hasStartPlant &&
+        !plant_order_valid(points.fullRaise,
+                           points.startPlant,
+                           static_cast<std::uint16_t>(newValue)))
     {
         return SaveResult::InvalidOrder;
     }
-    if (!write(key(point), static_cast<std::uint8_t>(newValue)))
+    if (!write(key(point), static_cast<std::uint16_t>(newValue)))
     {
         return SaveResult::StorageFailure;
     }
-    value(points, point) = static_cast<std::uint8_t>(newValue);
+    value(points, point) = static_cast<std::uint16_t>(newValue);
+    is_set(points, point) = true;
     return SaveResult::Saved;
 }
 
-// ─── BULK FILL HEADLAND ──────────────────────────────────────────────────────
-// Persisted next to the calibration points (same NVS namespace, u8 0 / 1).
-// This setting is stored and displayed only; it is not wired to any output.
+// Stored and displayed only; this setting is not wired to any output.
 static constexpr bool BULK_FILL_HEADLAND_DEFAULT = false;
 
 inline const char *bulk_fill_headland_key()
@@ -137,7 +176,6 @@ bool load_bulk_fill_headland(Reader read)
     return 1 == storedValue;
 }
 
-// Persists the requested state; the in-memory state only changes on success.
 template <typename Writer>
 SaveResult save_bulk_fill_headland(bool enabled, bool &state, Writer write)
 {

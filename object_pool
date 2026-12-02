@@ -208,15 +208,15 @@
   <outputstring background_colour="white" font_attributes="Fit8x12_black" height="38" horizontal_justification="left" id="11018" language="" length="4" name="Label_FanActualUnit" options="" value="RPM" vertical_justification="middle" width="111" x="349" y="298"/>
 
   <outputstring background_colour="silver" font_attributes="Fit12x16_black" height="26" horizontal_justification="left" id="11011" language="" length="15" name="Label_FramePos" options="" value="FRAME POSITION:" vertical_justification="middle" width="190" x="20" y="105"/>
-  <outputstring background_colour="silver" font_attributes="Fit12x16_black" height="26" horizontal_justification="left" id="11017" language="" length="2" name="Label_CalPercent" options="" value="%" vertical_justification="middle" width="24" x="288" y="105"/>
+  <outputstring background_colour="silver" font_attributes="Fit8x12_black" height="26" horizontal_justification="left" id="11017" language="" length="3" name="Label_CalCounts" options="" value="cnt" vertical_justification="middle" width="24" x="288" y="105"/>
   <outputstring background_colour="silver" font_attributes="Fit12x16_black" height="30" horizontal_justification="left" id="11012" language="" length="10" name="Label_CalFullRaise" options="" value="FULL RAISE" vertical_justification="middle" width="170" x="20" y="150"/>
   <outputstring background_colour="silver" font_attributes="Fit12x16_green" height="30" horizontal_justification="left" id="11013" language="" length="13" name="Label_CalLimitedRaise" options="" value="LIMITED RAISE" vertical_justification="middle" width="170" x="20" y="190"/>
   <outputstring background_colour="silver" font_attributes="Fit12x16_teal" height="30" horizontal_justification="left" id="11014" language="" length="11" name="Label_CalStartPlant" options="" value="START PLANT" vertical_justification="middle" width="170" x="20" y="230"/>
   <outputstring background_colour="silver" font_attributes="Fit12x16_olive" height="30" horizontal_justification="left" id="11015" language="" length="10" name="Label_CalStopPlant" options="" value="STOP PLANT" vertical_justification="middle" width="170" x="20" y="270"/>
-  <outputstring background_colour="silver" font_attributes="Fit12x16_black" height="30" horizontal_justification="left" id="11048" language="" length="2" name="Label_CalFullRaisePercent" options="" value="%" vertical_justification="middle" width="24" x="294" y="150"/>
-  <outputstring background_colour="silver" font_attributes="Fit12x16_black" height="30" horizontal_justification="left" id="11049" language="" length="2" name="Label_CalLimitedPercent" options="" value="%" vertical_justification="middle" width="24" x="294" y="190"/>
-  <outputstring background_colour="silver" font_attributes="Fit12x16_black" height="30" horizontal_justification="left" id="11066" language="" length="2" name="Label_CalStartPlantPercent" options="" value="%" vertical_justification="middle" width="24" x="294" y="230"/>
-  <outputstring background_colour="silver" font_attributes="Fit12x16_black" height="30" horizontal_justification="left" id="11067" language="" length="2" name="Label_CalStopPlantPercent" options="" value="%" vertical_justification="middle" width="24" x="294" y="270"/>
+  <outputstring background_colour="silver" font_attributes="Fit8x12_black" height="30" horizontal_justification="left" id="11048" language="" length="3" name="Label_CalFullRaiseCounts" options="" value="cnt" vertical_justification="middle" width="24" x="294" y="150"/>
+  <outputstring background_colour="silver" font_attributes="Fit8x12_black" height="30" horizontal_justification="left" id="11049" language="" length="3" name="Label_CalLimitedCounts" options="" value="cnt" vertical_justification="middle" width="24" x="294" y="190"/>
+  <outputstring background_colour="silver" font_attributes="Fit8x12_black" height="30" horizontal_justification="left" id="11066" language="" length="3" name="Label_CalStartPlantCounts" options="" value="cnt" vertical_justification="middle" width="24" x="294" y="230"/>
+  <outputstring background_colour="silver" font_attributes="Fit8x12_black" height="30" horizontal_justification="left" id="11067" language="" length="3" name="Label_CalStopPlantCounts" options="" value="cnt" vertical_justification="middle" width="24" x="294" y="270"/>
   <outputstring background_colour="silver" font_attributes="Fit12x16_black" height="30" horizontal_justification="left" id="11071" language="" length="18" name="Label_CalBulkHeadland" options="" value="BULK FILL HEADLAND" vertical_justification="middle" width="220" x="20" y="310"/>
   <outputstring background_colour="silver" font_attributes="Fit8x12_black" height="18" horizontal_justification="left" id="11016" language="" length="25" name="Label_Diagnostics" options="" value="SYSTEM STATUS &amp; FAULTS:" vertical_justification="top" width="300" x="20" y="358"/>
 
@@ -319,11 +319,11 @@
   <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="38" horizontal_justification="centred" id="21003" max_value="5000" min_value="0" name="Num_FanRPMActual" number_of_decimals="0" offset="0" options="" scale="1.0" value="3820" vertical_justification="middle" width="100" x="249" y="298"/>
   <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="38" horizontal_justification="centred" id="21004" max_value="100" min_value="0" name="Num_VacTarget" number_of_decimals="0" offset="0" options="" scale="1.0" value="22" vertical_justification="middle" width="80" x="54" y="165"/>
   <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="38" horizontal_justification="centred" id="21005" max_value="100" min_value="0" name="Num_VacActual" number_of_decimals="0" offset="0" options="" scale="1.0" value="22" vertical_justification="middle" width="100" x="249" y="165"/>
-  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="32" horizontal_justification="centred" id="21010" max_value="100" min_value="0" name="Num_CalPosition" number_of_decimals="0" offset="0" options="" scale="1.0" value="50" vertical_justification="middle" width="70" x="214" y="101"/>
-  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="30" horizontal_justification="centred" id="21011" max_value="100" min_value="0" name="Num_CalFullRaise" number_of_decimals="0" offset="0" options="" scale="1.0" value="95" vertical_justification="middle" width="90" x="200" y="150"/>
-  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="30" horizontal_justification="centred" id="21012" max_value="100" min_value="0" name="Num_CalLimitedRaise" number_of_decimals="0" offset="0" options="" scale="1.0" value="75" vertical_justification="middle" width="90" x="200" y="190"/>
-  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="30" horizontal_justification="centred" id="21014" max_value="100" min_value="0" name="Num_CalStartPlant" number_of_decimals="0" offset="0" options="" scale="1.0" value="15" vertical_justification="middle" width="90" x="200" y="230"/>
-  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="30" horizontal_justification="centred" id="21015" max_value="100" min_value="0" name="Num_CalStopPlant" number_of_decimals="0" offset="0" options="" scale="1.0" value="0" vertical_justification="middle" width="90" x="200" y="270"/>
+  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="32" horizontal_justification="centred" id="21010" max_value="4095" min_value="0" name="Num_CalPosition" number_of_decimals="0" offset="0" options="" scale="1.0" value="0" vertical_justification="middle" width="70" x="214" y="101"/>
+  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="30" horizontal_justification="centred" id="21011" max_value="4095" min_value="0" name="Num_CalFullRaise" number_of_decimals="0" offset="0" options="" scale="1.0" value="0" vertical_justification="middle" width="90" x="200" y="150"/>
+  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="30" horizontal_justification="centred" id="21012" max_value="4095" min_value="0" name="Num_CalLimitedRaise" number_of_decimals="0" offset="0" options="" scale="1.0" value="0" vertical_justification="middle" width="90" x="200" y="190"/>
+  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="30" horizontal_justification="centred" id="21014" max_value="4095" min_value="0" name="Num_CalStartPlant" number_of_decimals="0" offset="0" options="" scale="1.0" value="0" vertical_justification="middle" width="90" x="200" y="230"/>
+  <outputnumber background_colour="white" font_attributes="Fit12x16_black" format="%4d" height="30" horizontal_justification="centred" id="21015" max_value="4095" min_value="0" name="Num_CalStopPlant" number_of_decimals="0" offset="0" options="" scale="1.0" value="0" vertical_justification="middle" width="90" x="200" y="270"/>
 
   <!-- ═══════════════════════════════════════════════════════════
        FONT ATTRIBUTES
@@ -483,25 +483,25 @@
     <include_object id="11003" name="Label_CalTitle" role=""/>
     <include_object id="11011" name="Label_FramePos" role=""/>
     <include_object id="21010" name="Num_CalPosition" role=""/>
-    <include_object id="11017" name="Label_CalPercent" role=""/>
+    <include_object id="11017" name="Label_CalCounts" role=""/>
     <include_object id="22020" name="Str_CalPositionState" role=""/>
     <include_object id="7004" name="Divider_Cal1" role=""/>
     <!-- Four saved calibration points -->
     <include_object id="11012" name="Label_CalFullRaise" role=""/>
     <include_object id="21011" name="Num_CalFullRaise" role=""/>
-    <include_object id="11048" name="Label_CalFullRaisePercent" role=""/>
+    <include_object id="11048" name="Label_CalFullRaiseCounts" role=""/>
     <include_object id="6070" name="Btn_CalSetFullRaise" role=""/>
     <include_object id="11013" name="Label_CalLimitedRaise" role=""/>
     <include_object id="21012" name="Num_CalLimitedRaise" role=""/>
-    <include_object id="11049" name="Label_CalLimitedPercent" role=""/>
+    <include_object id="11049" name="Label_CalLimitedCounts" role=""/>
     <include_object id="6071" name="Btn_CalSetLimitedRaise" role=""/>
     <include_object id="11014" name="Label_CalStartPlant" role=""/>
     <include_object id="21014" name="Num_CalStartPlant" role=""/>
-    <include_object id="11066" name="Label_CalStartPlantPercent" role=""/>
+    <include_object id="11066" name="Label_CalStartPlantCounts" role=""/>
     <include_object id="6072" name="Btn_CalSetStartPlant" role=""/>
     <include_object id="11015" name="Label_CalStopPlant" role=""/>
     <include_object id="21015" name="Num_CalStopPlant" role=""/>
-    <include_object id="11067" name="Label_CalStopPlantPercent" role=""/>
+    <include_object id="11067" name="Label_CalStopPlantCounts" role=""/>
     <include_object id="6073" name="Btn_CalSetStopPlant" role=""/>
     <include_object id="11071" name="Label_CalBulkHeadland" role=""/>
     <include_object id="6074" name="Btn_CalBulkHeadland" role=""/>
