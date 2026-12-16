@@ -12,9 +12,9 @@ Connect the MCP2515 SPI signals to these ESP32 pins:
 | MOSI | GPIO23 |
 | MISO | GPIO19 |
 | CS | GPIO5 |
-| INT | GPIO4 |
+| INT | Not connected |
 
-The firmware configures CAN for **250 kbit/s** with an **8 MHz MCP2515 crystal**. The old wiring note that used GPIO15 for CS was incorrect; use GPIO5. Check that the module's voltage and logic connections are suitable for the ESP32 before powering it.
+The current firmware is a **receive-only diagnostic**: planter controls, VT communication, and CAN transmission are disabled. It does not initialize or force outputs off; disconnect actuators and depressurize the hydraulics. The remaining sections describe the inactive planter controller, not the current diagnostic. It polls without INT, using 1 MHz SPI and **250 kbit/s** CAN with an **8 MHz MCP2515 crystal**. Startup prints register readbacks and stops on a communication or mode error. Check power, level shifting, and wiring if CANSTAT reads `0x00` or `0xFF`. The old wiring note that used GPIO15 for CS was incorrect; use GPIO5. Check that the module's voltage and logic connections are suitable for the ESP32 before powering it.
 
 ## 2. I2C output boards
 

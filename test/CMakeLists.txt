@@ -23,6 +23,8 @@ target_include_directories(
 target_link_libraries(unit_tests PRIVATE GTest::gtest_main)
 
 enable_testing()
+add_executable(mcp2515_listen_tests mcp2515_listen_tests.cpp)
+add_test(NAME mcp2515_listen_tests COMMAND mcp2515_listen_tests)
 add_executable(
   hydraulic_tests
   hydraulic_tests.cpp
