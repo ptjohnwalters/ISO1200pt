@@ -6,6 +6,13 @@ fold/unfold sequences, fan and vacuum settings, and status information. The
 firmware uses an MCP2515 CAN interface, MCP23017 output boards, relay boards,
 and the sensors and PWM outputs described in the wiring guide.
 
+**Current build: receive-only CAN diagnostics.** The planter controller and VT
+are not started; no CAN frames are transmitted. The diagnostic does not
+initialize or drive the outputs to a safe state. Disconnect actuators and
+depressurize the hydraulics before use. The MCP2515 INT pin is not used.
+Received CAN frames are printed to the serial console. `ENABLE_TX` must remain
+0. Listen-only mode cannot acknowledge frames.
+
 > [!CAUTION]
 > ## SAFETY
 >
@@ -76,14 +83,22 @@ ctest --test-dir build
 
 ## AgIsoStack++ dependency
 
-PlatformIO uses
+The inactive planter controller sources previously used
 [AgIsoStack++](https://github.com/Open-Agriculture/AgIsoStack-plus-plus) at
 commit [`5ff90cbe7812ae53e90ecdcf52b016afb52bfa45`](https://github.com/Open-Agriculture/AgIsoStack-plus-plus/commit/5ff90cbe7812ae53e90ecdcf52b016afb52bfa45),
 the merge commit of upstream PR #855. The exact commit is pinned so library
 updates do not silently change firmware builds. It includes the worker
 identification fix required when this firmware initializes its Virtual Terminal
-client from ESP-IDF's `app_main`.
+client from ESP-IDF's `app_main`. The dependency and those sources are not
+included in the current receive-only diagnostic build.
 
 The firmware configuration in `examples/1200PT/sdkconfig.defaults` must keep
 `CONFIG_FREERTOS_HZ=1000`. Do not lower it: the 1 ms FreeRTOS tick is needed so
-short sleeps yield correctly under ESP-IDF 5.0.2.
+one-tick receive polling and bounded waits yield correctly under ESP-IDF 5.0.2.
+
+The receive-only MCP2515 logic can be tested without hardware:
+
+```bash
+g++ -std=c++11 -Wall -Wextra -Werror test/mcp2515_listen_tests.cpp -o /tmp/mcp2515-listen-tests
+/tmp/mcp2515-listen-tests
+```
